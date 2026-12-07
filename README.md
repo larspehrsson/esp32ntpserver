@@ -32,6 +32,17 @@ authentication, hardware timestamping, MQTT and its own frequency tracking. None
   discarded before setting the clock, and a missing PPS pulse no longer stops time sync for good), and credentials
   in a git-ignored `secrets.h`.
 
+## Screenshots
+
+The public dashboard ([`dashboard/`](dashboard/)), which keeps long-term history and compares the server with
+public NTP servers:
+
+<img src="docs/dashboard.png" width="600" alt="Public dashboard: live UTC clock, lock status, PPS offset, frequency correction, accuracy and dropped-request statistics, a 30-day availability strip, and history charts">
+
+The status page served by the ESP32 itself, on the LAN, with a live log:
+
+![Status page on the ESP32: lock and sync state, clock offset, frequency correction, NTP request, drop and ignored-packet counts, and a live log](docs/device-status-page.png)
+
 ## Repository layout
 
 | Folder | Contents |

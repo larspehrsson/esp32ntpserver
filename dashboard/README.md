@@ -13,6 +13,8 @@ It shows:
   NTP requests per minute, satellites used, and offsets of public NTP servers relative to the ESP32
 - GNSS fix, satellites, PDOP, and the receiver's time-accuracy estimate
 
+<img src="../docs/dashboard.png" width="600" alt="The dashboard: live UTC clock, lock status, PPS offset, frequency correction, accuracy and dropped-request statistics, a 30-day availability strip, and history charts">
+
 ```
             LAN only                       public
 ESP32 ── /api/metrics (HTTP) ──▶ container ──▶ :8123 ──▶ reverse proxy (TLS) ──▶ https://time.example.com

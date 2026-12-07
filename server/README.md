@@ -156,6 +156,12 @@ idf.py -p COMx flash monitor
 
 A VS Code task **"ESP-IDF: OTA Upload over Ethernet"** is included in `.vscode/tasks.json`. It builds the firmware and deploys it to the device over Ethernet using `espota.py` — no USB cable needed after the first flash.  Alternatively, there is a terminal command that can be used, it is found in the `misc` folder, in the file [`Useful Power Shell Commands.txt`](./misc/usefull%20powershell%20commands.txt).
 
+### Status Page
+
+When the web server is enabled, browsing to the device (`http://<device-ip>/`) shows its status page: lock and sync state, clock offset, frequency correction, NTP request counts (with dropped and ignored packets), and a live log with a log-level switch and a reboot button. It has no authentication, so keep it on your LAN.
+
+![The status page served by the ESP32](../docs/device-status-page.png)
+
 ---
 
 ### Public Dashboard (optional)
