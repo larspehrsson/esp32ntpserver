@@ -46,6 +46,14 @@ extern bool ntp_reference_valid;
 // Stats
 extern volatile uint64_t ntp_request_count; // 64-bit: ~41 M/day would wrap 32 bits in ~100 days
 extern volatile uint32_t ntp_requests_per_minute;
+// NTP traffic accounting since boot (see NTPServer.cpp). ntp_request_count above
+// counts replies sent.
+extern volatile uint64_t ntp_read_count;        // datagrams the NTP task read from its socket
+extern volatile uint64_t ntp_ignored_count;     // read, but not an NTP client request
+extern volatile uint64_t ntp_send_failed_count; // replies that sendto() rejected
+extern volatile uint64_t ntp_arrived_count;     // datagrams to port 123 that reached lwIP's IPv4 input
+extern volatile uint64_t ntp_dropped_count;     // arrived but never read: lwIP dropped them (socket queue full)
+extern volatile uint64_t eth_rx_missed_count;   // frames the Ethernet controller discarded (all traffic)
 extern volatile int32_t last_phase_error_us;
 extern volatile int32_t last_raw_phase_error_us;
 extern volatile int32_t freq_correction_ppb;

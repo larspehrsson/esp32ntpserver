@@ -375,9 +375,11 @@ namespace WebServer
                            "\"sync_in_progress\":%s,\"gps_mode\":\"%s\",\"phase_error_us\":%s,"
                            "\"freq_correction_ppb\":%d,\"pps_latency_us\":%d,\"pps_corrections\":%u,"
                            "\"ntp_requests\":%" PRIu64 ",\"ntp_requests_per_minute\":%u,\"gps_syncs\":%u,"
+                           "\"ntp_arrived\":%" PRIu64 ",\"ntp_dropped\":%" PRIu64 ",\"ntp_ignored\":%" PRIu64 ","
+                           "\"ntp_send_failed\":%" PRIu64 ",\"eth_rx_missed\":%" PRIu64 ","
                            "\"ntp_leap\":%u,\"ntp_stratum\":%u,\"root_dispersion_us\":%" PRIu32 ",\"holdover_s\":%" PRId64 ","
                            "\"last_gps_sync_age_s\":%s,\"chip_temp_c\":%s,\"heap_free\":%u,\"gnss\":%s,"
-                           "\"minute_fields\":[\"minute\",\"total\",\"locked\",\"sum_us\",\"sumsq_us2\",\"min_us\",\"max_us\",\"freq_mean_ppb\",\"ntp_requests\"],"
+                           "\"minute_fields\":[\"minute\",\"total\",\"locked\",\"sum_us\",\"sumsq_us2\",\"min_us\",\"max_us\",\"freq_mean_ppb\",\"ntp_requests\",\"ntp_dropped\",\"eth_rx_missed\"],"
                            "\"minutes\":[",
                            DeviceName, now_us / 1000000LL,
                            static_cast<int64_t>(tv.tv_sec) * 1000000LL + tv.tv_usec,
@@ -390,6 +392,11 @@ namespace WebServer
                            static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_request_count, __ATOMIC_RELAXED)),
                            static_cast<unsigned>(__atomic_load_n(&SystemState::ntp_requests_per_minute, __ATOMIC_RELAXED)),
                            static_cast<unsigned>(syncs),
+                           static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_arrived_count, __ATOMIC_RELAXED)),
+                           static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_dropped_count, __ATOMIC_RELAXED)),
+                           static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_ignored_count, __ATOMIC_RELAXED)),
+                           static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_send_failed_count, __ATOMIC_RELAXED)),
+                           static_cast<uint64_t>(__atomic_load_n(&SystemState::eth_rx_missed_count, __ATOMIC_RELAXED)),
                            static_cast<unsigned>(serving.leap), static_cast<unsigned>(serving.stratum),
                            static_cast<uint32_t>((static_cast<uint64_t>(serving.root_dispersion) * 1000000ULL) >> 16),
                            serving.holdover_s, sync_age_field, temp_field,
@@ -407,9 +414,10 @@ namespace WebServer
         {
             const Metrics::MinuteBucket &m = minutes[i];
             len = snprintf(buf, sizeof(buf),
-                           "%s[%" PRId64 ",%u,%u,%" PRId64 ",%" PRIu64 ",%" PRId32 ",%" PRId32 ",%" PRId64 ",%" PRIu32 "]",
+                           "%s[%" PRId64 ",%u,%u,%" PRId64 ",%" PRIu64 ",%" PRId32 ",%" PRId32 ",%" PRId64 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 "]",
                            i == 0 ? "" : ",", m.minute, m.total, m.locked, m.sum_us, m.sumsq_us2,
-                           m.min_us, m.max_us, m.total ? m.freq_sum_ppb / m.total : 0, m.ntp_requests);
+                           m.min_us, m.max_us, m.total ? m.freq_sum_ppb / m.total : 0, m.ntp_requests,
+                           m.ntp_dropped, m.eth_rx_missed);
             err = httpd_resp_send_chunk(req, buf, len);
         }
         if (err == ESP_OK)

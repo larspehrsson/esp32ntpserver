@@ -9,6 +9,7 @@
 #include "esp_mac.h"
 #include "esp_event.h"
 #include "lwip/inet.h"
+#include "soc/emac_dma_struct.h"
 #include <cstdio>
 #include <cstring>
 
@@ -22,6 +23,7 @@ namespace AppNetworkManager
     static char s_mqtt_state_topic[96] = "";
     static char s_mqtt_availability_topic[96] = "";
     static char s_mqtt_device_uid[48] = "";
+    static volatile bool s_eth_started = false;
 
     struct mqtt_entity_t
     {
@@ -113,7 +115,23 @@ namespace AppNetworkManager
                 ESP_LOGE(TAG, "ETH.begin() failed");
             return;
         }
+        s_eth_started = true;
         xEventGroupWaitBits(SystemState::net_event_group, SystemState::ETH_GOT_IP_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+    }
+
+    uint32_t take_eth_rx_missed()
+    {
+        // The EMAC is only clocked once ETH.begin() has installed the driver.
+        if (!s_eth_started)
+            return 0;
+        // Missed Frame and Buffer Overflow Counter register, cleared by this read
+        // (nothing in ESP-IDF reads it). Bits 0-15: frames discarded because no
+        // receive DMA buffer was free, bit 16: that count wrapped. Bits 17-27:
+        // frames lost to an RX FIFO overflow, bit 28: that count wrapped.
+        uint32_t v = EMAC_DMA.dmamissedfr.val;
+        uint32_t missed = (v & 0xFFFFu) + (((v >> 16) & 1u) ? 0x10000u : 0u);
+        uint32_t overflow = ((v >> 17) & 0x7FFu) + (((v >> 28) & 1u) ? 0x800u : 0u);
+        return missed + overflow;
     }
 
     static void mqtt_build_device_uid()

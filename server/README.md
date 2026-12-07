@@ -160,7 +160,7 @@ A VS Code task **"ESP-IDF: OTA Upload over Ethernet"** is included in `.vscode/t
 
 ### Public Dashboard (optional)
 
-When the web server is enabled, the device also serves `GET /api/metrics`: machine-readable JSON with lock state, frequency correction, NTP request counts, chip temperature, a GNSS snapshot (fix, satellites, PDOP, time accuracy) and per-minute PPS phase-error statistics for the last hour. It's meant for the Docker-based public dashboard in [`../dashboard`](../dashboard/README.md), which polls it over the LAN, keeps long-term history, and serves a public status page. Keep the ESP32's own web server LAN-only.
+When the web server is enabled, the device also serves `GET /api/metrics`: machine-readable JSON with lock state, frequency correction, NTP request counts (replies, and requests dropped by the network stack or the Ethernet controller), chip temperature, a GNSS snapshot (fix, satellites, PDOP, time accuracy) and per-minute PPS phase-error statistics for the last hour. It's meant for the Docker-based public dashboard in [`../dashboard`](../dashboard/README.md), which polls it over the LAN, keeps long-term history, and serves a public status page. Keep the ESP32's own web server LAN-only.
 
 ## Validating Your Time Server
 

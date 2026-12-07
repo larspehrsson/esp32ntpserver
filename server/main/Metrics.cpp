@@ -23,6 +23,8 @@ static size_t s_ring_count = 0;
 static MinuteBucket s_current;
 static bool s_current_valid = false;
 static uint64_t s_current_ntp_start = 0;
+static uint64_t s_current_dropped_start = 0;
+static uint64_t s_current_missed_start = 0;
 
 static GnssSnapshot s_gnss;
 static uint32_t s_gps_sync_count = 0;
@@ -55,6 +57,8 @@ void record_pps(int64_t wall_us_at_edge, int32_t phase_error_us, int32_t freq_pp
     int64_t sec = wall_us_at_edge / 1000000LL;
     int64_t minute = sec - (sec % 60);
     uint64_t ntp_now = __atomic_load_n(&SystemState::ntp_request_count, __ATOMIC_RELAXED);
+    uint64_t dropped_now = __atomic_load_n(&SystemState::ntp_dropped_count, __ATOMIC_RELAXED);
+    uint64_t missed_now = __atomic_load_n(&SystemState::eth_rx_missed_count, __ATOMIC_RELAXED);
 
     taskENTER_CRITICAL(&s_mux);
     if (!s_current_valid || minute != s_current.minute) {
@@ -62,6 +66,8 @@ void record_pps(int64_t wall_us_at_edge, int32_t phase_error_us, int32_t freq_pp
         // (resync) just restarts the current bucket.
         if (s_current_valid && minute > s_current.minute) {
             s_current.ntp_requests = static_cast<uint32_t>(ntp_now - s_current_ntp_start);
+            s_current.ntp_dropped = static_cast<uint32_t>(dropped_now - s_current_dropped_start);
+            s_current.eth_rx_missed = static_cast<uint32_t>(missed_now - s_current_missed_start);
             s_ring[s_ring_head] = s_current;
             s_ring_head = (s_ring_head + 1) % kMinuteBuckets;
             if (s_ring_count < kMinuteBuckets)
@@ -70,6 +76,8 @@ void record_pps(int64_t wall_us_at_edge, int32_t phase_error_us, int32_t freq_pp
         s_current = MinuteBucket{};
         s_current.minute = minute;
         s_current_ntp_start = ntp_now;
+        s_current_dropped_start = dropped_now;
+        s_current_missed_start = missed_now;
         s_current_valid = true;
     }
     s_current.total++;

@@ -37,6 +37,12 @@ bool ntp_reference_valid = false;
 
 volatile uint64_t ntp_request_count = 0;
 volatile uint32_t ntp_requests_per_minute = 0;
+volatile uint64_t ntp_read_count = 0;
+volatile uint64_t ntp_ignored_count = 0;
+volatile uint64_t ntp_send_failed_count = 0;
+volatile uint64_t ntp_arrived_count = 0;
+volatile uint64_t ntp_dropped_count = 0;
+volatile uint64_t eth_rx_missed_count = 0;
 volatile int32_t last_phase_error_us = 0;
 volatile int32_t last_raw_phase_error_us = 0;
 volatile int32_t freq_correction_ppb = initialFrequencyCorrectionPPB;

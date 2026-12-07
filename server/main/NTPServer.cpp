@@ -4,12 +4,15 @@
 #include "DisplayManager.h"
 #include "ESP32TimeServerSettings.h"
 #include "TimingRules.h"
+#include "NetworkManager.h"
+#include "lwip_hook/ntp_lwip_hook.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <cstring>
+#include <cinttypes>
 #include <cstdint>
 #include <ctime>
 
@@ -25,7 +28,39 @@ static uint64_t s_ntp_rate_ring[NTP_RATE_WINDOW_SEC] = {0};
 static uint32_t s_ntp_rate_seq = 0;
 static esp_timer_handle_t s_ntp_rate_timer = nullptr;
 
+// Drop accounting, updated once a second by the rate timer. An lwIP hook counts
+// datagrams to port 123 as they enter the IPv4 input (lwip_hook/ntp_lwip_hook.h).
+// lwIP drops a datagram without counting it when the socket queue
+// (CONFIG_LWIP_UDP_RECVMBOX_SIZE) is full, so any that arrive but are never
+// read were dropped. Frames lost before lwIP (no free Ethernet DMA buffer) come
+// from the controller's own counter.
+static uint32_t s_prev_arrivals = 0;
+
+static void update_traffic_counters() {
+    // Load reads before arrivals: every datagram read had arrived first, so
+    // arrived - read is never negative.
+    uint64_t reads = __atomic_load_n(&SystemState::ntp_read_count, __ATOMIC_ACQUIRE);
+    uint32_t arrivals_now = __atomic_load_n(&ntp_ip4_arrivals, __ATOMIC_ACQUIRE);
+    uint64_t arrived = __atomic_load_n(&SystemState::ntp_arrived_count, __ATOMIC_RELAXED)
+                     + static_cast<uint32_t>(arrivals_now - s_prev_arrivals);
+    s_prev_arrivals = arrivals_now;
+    __atomic_store_n(&SystemState::ntp_arrived_count, arrived, __ATOMIC_RELAXED);
+    // arrived - read = dropped + still queued. Queued datagrams are read moments
+    // later, so keep the running maximum: it never counts a drop twice, and
+    // overstates drops by at most what was queued at the busiest sample (one
+    // queue's worth at most, once).
+    if (arrived > reads) {
+        uint64_t candidate = arrived - reads;
+        if (candidate > __atomic_load_n(&SystemState::ntp_dropped_count, __ATOMIC_RELAXED))
+            __atomic_store_n(&SystemState::ntp_dropped_count, candidate, __ATOMIC_RELAXED);
+    }
+    uint32_t missed = AppNetworkManager::take_eth_rx_missed();
+    if (missed != 0)
+        __atomic_fetch_add(&SystemState::eth_rx_missed_count, static_cast<uint64_t>(missed), __ATOMIC_RELAXED);
+}
+
 static void ntp_rate_timer_cb(void *) {
+    update_traffic_counters();
     uint64_t cur = __atomic_load_n(&SystemState::ntp_request_count, __ATOMIC_RELAXED);
     uint32_t idx = s_ntp_rate_seq % NTP_RATE_WINDOW_SEC;
     uint64_t baseline = s_ntp_rate_ring[idx];
@@ -41,6 +76,8 @@ static void ntp_rate_start() {
     if (s_ntp_rate_timer != nullptr) return;
     uint64_t cur = __atomic_load_n(&SystemState::ntp_request_count, __ATOMIC_RELAXED);
     for (size_t i = 0; i < NTP_RATE_WINDOW_SEC; ++i) s_ntp_rate_ring[i] = cur;
+    // Count arrivals from here on, before the task reads anything.
+    s_prev_arrivals = __atomic_load_n(&ntp_ip4_arrivals, __ATOMIC_ACQUIRE);
     s_ntp_rate_seq = 0;
     esp_timer_create_args_t args = {};
     args.callback = &ntp_rate_timer_cb;
@@ -133,6 +170,72 @@ static void build_ntp_header(const uint8_t *request, uint8_t *reply, uint64_t re
     memcpy(reply + 24, request + 40, 8); // originate = client's transmit timestamp
 }
 
+// What the ignored packets were, for the periodic report: by mode (the low 3
+// bits of the first byte), and how many of each were shorter than an NTP header.
+// Mode 3 packets are only ignored for a bad version or length. Only the NTP task
+// touches these.
+static uint32_t s_ignored_by_mode[8];
+static uint32_t s_ignored_short_by_mode[8];
+static uint32_t s_ignored_mode3_v0;
+static uint32_t s_ignored_mode3_v5_7;
+static uint32_t s_ignored_empty;
+
+static void note_ignored(const uint8_t *packet, int len) {
+    if (len <= 0) {
+        s_ignored_empty++;
+        return;
+    }
+    uint8_t mode = packet[0] & 0x07;
+    s_ignored_by_mode[mode]++;
+    if (len < static_cast<int>(NTP_PACKET_SIZE))
+        s_ignored_short_by_mode[mode]++;
+    else if (mode == 3 && ((packet[0] >> 3) & 0x07) == 0)
+        s_ignored_mode3_v0++;
+    else if (mode == 3)
+        s_ignored_mode3_v5_7++;
+}
+
+// Logs and resets the breakdown. Kept out of line so its buffer is only on the
+// stack during the report.
+static void __attribute__((noinline)) log_ignored_breakdown() {
+    char buf[224];
+    size_t pos = 0;
+    buf[0] = '\0';
+    auto append = [&](int written) {
+        if (written > 0) pos += static_cast<size_t>(written);
+        if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
+    };
+    for (int m = 0; m < 8; ++m) {
+        if (s_ignored_by_mode[m] == 0) continue;
+        append(snprintf(buf + pos, sizeof(buf) - pos, "%smode %d: %" PRIu32, pos ? "; " : "", m, s_ignored_by_mode[m]));
+        if (s_ignored_short_by_mode[m] != 0)
+            append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " under 48 bytes", s_ignored_short_by_mode[m]));
+        if (m == 3 && s_ignored_mode3_v0 != 0)
+            append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " version 0", s_ignored_mode3_v0));
+        if (m == 3 && s_ignored_mode3_v5_7 != 0)
+            append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " version 5-7", s_ignored_mode3_v5_7));
+    }
+    if (s_ignored_empty != 0)
+        append(snprintf(buf + pos, sizeof(buf) - pos, "%sempty: %" PRIu32, pos ? "; " : "", s_ignored_empty));
+    if (pos != 0)
+        ESP_LOGI(TAG, "NTP ignored packets: %s", buf);
+    memset(s_ignored_by_mode, 0, sizeof(s_ignored_by_mode));
+    memset(s_ignored_short_by_mode, 0, sizeof(s_ignored_short_by_mode));
+    s_ignored_mode3_v0 = s_ignored_mode3_v5_7 = s_ignored_empty = 0;
+}
+
+struct TrafficTotals {
+    uint64_t replies, dropped, eth_missed, ignored, send_failed;
+};
+
+static TrafficTotals traffic_totals() {
+    return {__atomic_load_n(&SystemState::ntp_request_count, __ATOMIC_RELAXED),
+            __atomic_load_n(&SystemState::ntp_dropped_count, __ATOMIC_RELAXED),
+            __atomic_load_n(&SystemState::eth_rx_missed_count, __ATOMIC_RELAXED),
+            __atomic_load_n(&SystemState::ntp_ignored_count, __ATOMIC_RELAXED),
+            __atomic_load_n(&SystemState::ntp_send_failed_count, __ATOMIC_RELAXED)};
+}
+
 void task(void *parameter) {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
     if (sock < 0) {
@@ -150,9 +253,24 @@ void task(void *parameter) {
 
     ntp_rate_start();
     int64_t next_stack_report_us = esp_timer_get_time() + 600LL * 1000000LL; // first report after 10 min
+    TrafficTotals reported{};
+    bool first_report = true;
 
     for (;;) {
         if (isLoggingEnabled && esp_timer_get_time() >= next_stack_report_us) {
+            // Traffic first, so the stack figure includes this log call.
+            TrafficTotals now = traffic_totals();
+            ESP_LOGI(TAG, "NTP since %s: %" PRIu64 " replies, %" PRIu64 " dropped in the network stack, "
+                          "%" PRIu64 " Ethernet frames missed, %" PRIu64 " ignored, %" PRIu64 " send failures",
+                     first_report ? "start" : "last report", now.replies - reported.replies,
+                     now.dropped - reported.dropped, now.eth_missed - reported.eth_missed,
+                     now.ignored - reported.ignored, now.send_failed - reported.send_failed);
+            reported = now;
+            first_report = false;
+            log_ignored_breakdown();
+            if (__atomic_load_n(&SystemState::ntp_arrived_count, __ATOMIC_RELAXED) == 0 &&
+                __atomic_load_n(&SystemState::ntp_read_count, __ATOMIC_RELAXED) > 0)
+                ESP_LOGW(TAG, "The lwIP input hook isn't counting NTP arrivals, so drops can't be counted");
             ESP_LOGI(TAG, "NTP task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
             next_stack_report_us += 3600LL * 1000000LL;
         }
@@ -165,9 +283,14 @@ void task(void *parameter) {
             continue;
         }
         uint64_t receive_time = TimeManager::get_current_time_in_ntp64_format();
+        __atomic_fetch_add(&SystemState::ntp_read_count, 1, __ATOMIC_RELEASE);
         // Longer requests (extension fields, MACs) arrive truncated to 48 bytes and
         // are answered with a plain reply, as before.
-        if (!TimingRules::is_ntp_client_request(request, static_cast<size_t>(len))) continue;
+        if (!TimingRules::is_ntp_client_request(request, static_cast<size_t>(len))) {
+            __atomic_fetch_add(&SystemState::ntp_ignored_count, 1, __ATOMIC_RELAXED);
+            note_ignored(request, len);
+            continue;
+        }
         build_ntp_header(request, reply, receive_time);
         bool reply_ready = false;
         if (xSemaphoreTake(SystemState::time_mutex, portMAX_DELAY) == pdTRUE) {
@@ -178,8 +301,12 @@ void task(void *parameter) {
             reply_ready = true;
         }
         if (reply_ready) {
-            sendto(sock, reply, sizeof(reply), 0, reinterpret_cast<struct sockaddr *>(&source_addr), source_addr_len);
-            __atomic_fetch_add(&SystemState::ntp_request_count, 1, __ATOMIC_RELAXED);
+            // Count failures rather than log them: at hundreds of requests a
+            // second, a log line per failure would make things worse.
+            if (sendto(sock, reply, sizeof(reply), 0, reinterpret_cast<struct sockaddr *>(&source_addr), source_addr_len) < 0)
+                __atomic_fetch_add(&SystemState::ntp_send_failed_count, 1, __ATOMIC_RELAXED);
+            else
+                __atomic_fetch_add(&SystemState::ntp_request_count, 1, __ATOMIC_RELAXED);
             // if (isLoggingEnabled) {
             //     char addr_str[16] = ""; char d_str[16] = ""; char t_str[24] = "";
             //     inet_ntoa_r(source_addr.sin_addr, addr_str, sizeof(addr_str));

@@ -111,10 +111,10 @@ footer a { color: inherit; }
   <h2>Accuracy</h2>
   <div class="card scroll">
     <table>
-      <thead><tr><th>Window</th><th>Locked</th><th>Mean offset</th><th>Std dev</th><th>RMS</th><th>Max |offset|</th></tr></thead>
+      <thead><tr><th>Window</th><th>Locked</th><th>Mean offset</th><th>Std dev</th><th>RMS</th><th>Max |offset|</th><th>Dropped</th></tr></thead>
       <tbody id="stats"></tbody>
     </table>
-    <p class="note">Offset is the ESP32 clock's phase error at each GPS pulse-per-second edge, measured on the device before correction.</p>
+    <p class="note">Offset is the ESP32 clock's phase error at each GPS pulse-per-second edge, measured on the device before correction. Dropped counts NTP requests that reached the ESP32 but got no reply because its network stack or Ethernet controller had no room for them.</p>
   </div>
 
   <h2>Last 30 days</h2>
@@ -194,6 +194,12 @@ function dur(s) {
   return m + "m";
 }
 const pct = (v) => isNum(v) ? (v >= 0.99995 ? "100%" : (v * 100).toFixed(v >= 0.999 ? 3 : 2) + "%") : "–";
+const dropped = (w) => {
+  if (!isNum(w.dropped)) return "–";
+  if (w.dropped === 0) return "0";
+  const r = w.drop_rate * 100;
+  return w.dropped.toLocaleString() + " (" + (r >= 1 ? r.toFixed(1) : r.toPrecision(2)) + "%)";
+};
 const FIX = { 0: "No fix", 1: "Dead reckoning", 2: "2D fix", 3: "3D fix", 4: "GNSS + DR", 5: "Time only" };
 
 // ------------------------------------------------------------- status ----
@@ -231,7 +237,7 @@ function renderStatus(s) {
     const w = st[k] || {};
     const tr = el("tr");
     tr.append(el("td", {}, label), el("td", {}, pct(w.avail)), el("td", {}, us(w.mean, true)),
-      el("td", {}, us(w.sd)), el("td", {}, us(w.rms)), el("td", {}, us(w.max)));
+      el("td", {}, us(w.sd)), el("td", {}, us(w.rms)), el("td", {}, us(w.max)), el("td", {}, dropped(w)));
     return tr;
   }));
 

@@ -78,7 +78,8 @@ def num(x, lo=-1e15, hi=1e15):
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS minutes (  -- PPS phase error stats per minute, in microseconds
   ts INTEGER PRIMARY KEY, total INTEGER, locked INTEGER, sum REAL, sumsq REAL, min REAL, max REAL,
-  freq REAL, ntp INTEGER);
+  freq REAL, ntp INTEGER,
+  dropped INTEGER, missed INTEGER);  -- NTP requests dropped in the network stack; Ethernet frames missed
 CREATE TABLE IF NOT EXISTS env (      -- last GNSS / chip readings seen in each minute
   ts INTEGER PRIMARY KEY, temp REAL, sats INTEGER, tacc REAL, pdop REAL, fix INTEGER, view INTEGER, hdop REAL);
 CREATE TABLE IF NOT EXISTS ntp (      -- NTP probes: offset/delay vs this host; rel = offset minus the ESP32's
@@ -88,7 +89,8 @@ CREATE INDEX IF NOT EXISTS ntp_ts ON ntp (ts);
 """
 
 
-MIGRATIONS = ("ALTER TABLE env ADD COLUMN view INTEGER", "ALTER TABLE env ADD COLUMN hdop REAL")
+MIGRATIONS = ("ALTER TABLE env ADD COLUMN view INTEGER", "ALTER TABLE env ADD COLUMN hdop REAL",
+              "ALTER TABLE minutes ADD COLUMN dropped INTEGER", "ALTER TABLE minutes ADD COLUMN missed INTEGER")
 GNSS_STALE = 120  # seconds before the device's GNSS snapshot is ignored
 
 
@@ -139,10 +141,15 @@ def store_metrics(m, now):
                 if None in v or not now - 86400 < v[0] <= now + 120 or v[0] % 60:
                     continue
                 ts, total, locked, s, sq, lo, hi, freq, ntp = v
+                # Drop counters are optional: older firmware doesn't report them.
+                dropped, missed = (num(r[idx[k]], 0, 1e9) if k in idx else None
+                                   for k in ("ntp_dropped", "eth_rx_missed"))
                 rows.append((int(ts), int(total), int(locked), s, sq,
-                             lo if locked else None, hi if locked else None, freq, int(ntp)))
+                             lo if locked else None, hi if locked else None, freq, int(ntp),
+                             None if dropped is None else int(dropped), None if missed is None else int(missed)))
     if rows:
-        db("INSERT OR REPLACE INTO minutes VALUES (?,?,?,?,?,?,?,?,?)", rows, many=True)
+        db("INSERT OR REPLACE INTO minutes (ts, total, locked, sum, sumsq, min, max, freq, ntp, dropped, missed) "
+           "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
     g = gnss_of(m) or {}
     db("INSERT OR REPLACE INTO env (ts, temp, sats, tacc, pdop, fix, view, hdop) VALUES (?,?,?,?,?,?,?,?)",
        (int(now) // 60 * 60, num(m.get("chip_temp_c"), -50, 150), num(g.get("sats_used"), 0, 255),
@@ -276,8 +283,9 @@ def window_stats():
     first = db("SELECT MIN(ts) FROM minutes")[0][0]
     for label, span in WINDOWS.items():
         since = end - span
-        n, s, sq, lo, hi, ok = db(
-            f"SELECT SUM(locked), SUM(sum), SUM(sumsq), MIN(min), MAX(max), SUM({MINUTE_OK}) "  # nosec B608
+        n, s, sq, lo, hi, ok, served, lost, counted = db(
+            f"SELECT SUM(locked), SUM(sum), SUM(sumsq), MIN(min), MAX(max), SUM({MINUTE_OK}), "  # nosec B608
+            "SUM(CASE WHEN dropped IS NOT NULL THEN ntp END), SUM(dropped + COALESCE(missed, 0)), COUNT(dropped) "
             "FROM minutes WHERE ts >= ? AND ts < ?", (since, end))[0]
         w = {}
         if n:
@@ -287,6 +295,10 @@ def window_stats():
         expected = (end - max(since, first)) // 60 if first else 0
         w["avail"] = min(1.0, (ok or 0) / expected) if expected > 0 else None
         w["minutes"] = expected
+        if counted:  # only minutes from firmware that counts drops
+            lost, served = lost or 0, served or 0
+            w["dropped"] = lost
+            w["drop_rate"] = lost / (lost + served) if lost + served else 0.0
         out[label] = w
     today = now // 86400
     days = {d: (ok, c) for d, ok, c in db(

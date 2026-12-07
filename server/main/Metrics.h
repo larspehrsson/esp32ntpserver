@@ -22,6 +22,8 @@ struct MinuteBucket {
     int32_t max_us = 0;        // locked edges only
     int64_t freq_sum_ppb = 0;  // all evaluated edges
     uint32_t ntp_requests = 0; // NTP replies sent during this minute
+    uint32_t ntp_dropped = 0;  // NTP requests dropped in the network stack (socket queue full)
+    uint32_t eth_rx_missed = 0; // frames the Ethernet controller discarded (all traffic)
 };
 
 // Receiver status from UBX NAV-PVT, or from NMEA GGA/GSA/GSV in fallback mode.

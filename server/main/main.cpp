@@ -1,5 +1,6 @@
 // ESP32 Time Server v2
 // Copyright Rob Latour, 2026
+// Copyright Lars Pehrsson, 2026
 
 #include "SystemState.h"
 #include "DisplayManager.h"
@@ -36,6 +37,7 @@ static void write_opening_messages_to_the_console() {
     if (isLoggingEnabled) {
         ESP_LOGI(TAG, "ESP32 Time Server v2 starting up...");
         ESP_LOGI(TAG, "Copyright Rob Latour, 2026");
+        ESP_LOGI(TAG, "Copyright Lars Pehrsson, 2026");
         ESP_LOGI(TAG, "Previous reset reason: %s", reset_reason_to_string(esp_reset_reason()));
     }
 }
@@ -72,6 +74,6 @@ extern "C" void app_main() {
     GPSManager::setup();
 
     // 6. Background Services
-    xTaskCreatePinnedToCore(NTPServer::task, "ntp_server", 3072, nullptr, 20, nullptr, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(NTPServer::task, "ntp_server", 4096, nullptr, 20, nullptr, tskNO_AFFINITY);
     xTaskCreatePinnedToCore(DisplayManager::update_task, "display_service", 3072, nullptr, 10, nullptr, tskNO_AFFINITY);
 }

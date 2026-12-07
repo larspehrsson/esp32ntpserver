@@ -28,7 +28,7 @@ off the internet. Only the container's port should be published.
 | What | Where |
 | --- | --- |
 | PPS phase error per minute (count, locked count, sum, sum², min, max) | `/api/metrics` on the ESP32. The device keeps the last 60 completed minutes, so the collector loses nothing if it's down for under an hour. |
-| Frequency correction, NTP requests, lock state, chip temperature | `/api/metrics` |
+| Frequency correction, NTP requests and dropped requests, lock state, chip temperature | `/api/metrics` |
 | GNSS fix, satellites used / in view, PDOP, HDOP, tAcc | `/api/metrics`. The GPS task refreshes these every ~10 s, from UBX NAV-PVT, or in NMEA fallback mode from GGA/GSA/GSV (checksum-validated; no time accuracy then). Position fields are never parsed. |
 | NTP round trip and comparisons | The container sends SNTP queries to the ESP32 and to `NTP_COMPARE` servers every `DASH_NTP_POLL` seconds. A comparison is that server's offset minus the ESP32's offset, so the host's own clock error cancels out. Network asymmetry does not, so a few ms is normal. |
 

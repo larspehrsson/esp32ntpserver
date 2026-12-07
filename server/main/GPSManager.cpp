@@ -361,14 +361,18 @@ namespace GPSManager
     {
         bool saw_data = false;
         size_t bytes_seen = 0;
-        char sample[33] = "";
+        // NMEA sentence IDs seen, e.g. "$GNRMC $GNGGA". Only the IDs are kept:
+        // the rest of a sentence can contain the receiver's position, and the
+        // probe result is logged at INFO.
+        char sentences[33] = "";
     };
 
     static gps_probe_result_t probe_gps_uart(uint32_t baud)
     {
         static constexpr uint16_t gpsProbeListenTimeMs = 1500;
         gps_probe_result_t result{};
-        size_t sample_len = 0;
+        size_t ids_len = 0;
+        int id_chars = -1; // characters of the current sentence ID, -1 outside one
         s_gps_serial.end();
         s_gps_serial.begin(baud, SERIAL_8N1, RXPin, TXPin);
         vTaskDelay(pdMS_TO_TICKS(150));
@@ -382,17 +386,31 @@ namespace GPSManager
                     break;
                 result.saw_data = true;
                 result.bytes_seen++;
-                if (sample_len < (sizeof(result.sample) - 1))
+                char character = static_cast<char>(value);
+                if (character == '$')
                 {
-                    char character = static_cast<char>(value);
-                    if (character >= 32 && character <= 126)
-                        result.sample[sample_len++] = character;
-                    else if (character == '\r' || character == '\n' || character == '\t')
-                        result.sample[sample_len++] = ' ';
-                    else
-                        result.sample[sample_len++] = '.';
-                    result.sample[sample_len] = '\0';
+                    // Room for a separator, '$' and a 5-character ID.
+                    id_chars = -1;
+                    if (ids_len + 7 < sizeof(result.sentences))
+                    {
+                        if (ids_len > 0)
+                            result.sentences[ids_len++] = ' ';
+                        result.sentences[ids_len++] = '$';
+                        id_chars = 0;
+                    }
                 }
+                else if (id_chars >= 0)
+                {
+                    // Letters only, so no digit can reach the log.
+                    if (character >= 'A' && character <= 'Z' && id_chars < 5)
+                    {
+                        result.sentences[ids_len++] = character;
+                        id_chars++;
+                    }
+                    else
+                        id_chars = -1;
+                }
+                result.sentences[ids_len] = '\0';
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
@@ -406,7 +424,8 @@ namespace GPSManager
         if (probe_result.saw_data && saw_serial_data != nullptr)
             *saw_serial_data = true;
         if (isLoggingEnabled)
-            ESP_LOGI(TAG, "GPS probe at %lu baud: %u bytes seen, sample: %s", (unsigned long)baud, (unsigned)probe_result.bytes_seen, probe_result.saw_data ? probe_result.sample : "<none>");
+            ESP_LOGI(TAG, "GPS probe at %lu baud: %u bytes seen, NMEA sentences: %s", (unsigned long)baud, (unsigned)probe_result.bytes_seen,
+                     probe_result.sentences[0] != '\0' ? probe_result.sentences : "none");
         s_gps_serial.end();
         s_gps_serial.begin(baud, SERIAL_8N1, RXPin, TXPin);
         vTaskDelay(pdMS_TO_TICKS(150));
