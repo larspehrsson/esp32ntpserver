@@ -14,6 +14,7 @@
 #include "Arduino.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_rom_sys.h"
 
 static const char *TAG = "main";
 
@@ -38,7 +39,11 @@ static void write_opening_messages_to_the_console() {
         ESP_LOGI(TAG, "ESP32 Time Server v2 starting up...");
         ESP_LOGI(TAG, "Copyright Rob Latour, 2026");
         ESP_LOGI(TAG, "Copyright Lars Pehrsson, 2026");
-        ESP_LOGI(TAG, "Previous reset reason: %s", reset_reason_to_string(esp_reset_reason()));
+        // The chip's own code tells the watchdogs apart: 0x10 RTC watchdog
+        // system reset, 0x09 core, 0x0D CPU, 0x07 / 0x0B main watchdog,
+        // 0x0C software CPU reset (soc/esp32p4/include/soc/reset_reasons.h).
+        ESP_LOGI(TAG, "Previous reset reason: %s (chip code 0x%02x)", reset_reason_to_string(esp_reset_reason()),
+                 static_cast<unsigned>(esp_rom_get_reset_reason(0)));
     }
 }
 

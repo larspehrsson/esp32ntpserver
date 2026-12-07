@@ -10,6 +10,7 @@
 #include "esp_event.h"
 #include "lwip/inet.h"
 #include "soc/emac_dma_struct.h"
+#include "esp_system.h"
 #include <cstdio>
 #include <cstring>
 
@@ -98,6 +99,23 @@ namespace AppNetworkManager
         }
     }
 
+    // esp_restart() resets only the CPU cores, and nothing in ESP-IDF or
+    // Arduino stops the Ethernet controller first, so its DMA keeps writing
+    // received frames into RAM while the restart runs. A restart under NTP load
+    // has ended in a watchdog reset ("WDT (other)") instead of a software one,
+    // most likely the 1 s RTC watchdog that esp_restart() arms as a backstop.
+    // That reset also clears the RTC-kept clock, so the device boots at 1970.
+    // Stopping the controller first rules its DMA out as the cause; the boot
+    // log's chip code shows which watchdog fired if it happens again.
+    // esp_eth_stop() busy-waits at most 2.5 ms for the MAC to go idle and posts
+    // its events without blocking.
+    static void eth_shutdown_handler()
+    {
+        esp_eth_handle_t handle = ETH.handle();
+        if (handle != nullptr)
+            esp_eth_stop(handle);
+    }
+
     void setup_ethernet()
     {
         if (SystemState::net_event_group == nullptr)
@@ -116,6 +134,8 @@ namespace AppNetworkManager
             return;
         }
         s_eth_started = true;
+        if (esp_register_shutdown_handler(eth_shutdown_handler) != ESP_OK && isLoggingEnabled)
+            ESP_LOGW(TAG, "Could not register Ethernet shutdown handler");
         xEventGroupWaitBits(SystemState::net_event_group, SystemState::ETH_GOT_IP_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
     }
 
