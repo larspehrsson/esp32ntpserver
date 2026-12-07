@@ -106,7 +106,15 @@ void pps_discipline_task(void *parameter) {
             if (latency_count < latency_window) latency_count++;
             int32_t latency_sorted[latency_window];
             std::copy(latency_samples, latency_samples + latency_count, latency_sorted);
-            std::sort(latency_sorted, latency_sorted + latency_count);
+            // Insertion sort: at most 9 values. (std::sort here trips a GCC
+            // -Warray-bounds false positive at -O2.)
+            for (size_t i = 1; i < latency_count; ++i) {
+                const int32_t v = latency_sorted[i];
+                size_t j = i;
+                for (; j > 0 && latency_sorted[j - 1] > v; --j)
+                    latency_sorted[j] = latency_sorted[j - 1];
+                latency_sorted[j] = v;
+            }
             __atomic_store_n(&SystemState::last_pps_latency_us, latency_sorted[latency_count / 2], __ATOMIC_RELAXED);
             __atomic_store_n(&SystemState::last_pps_raw_tvusec, static_cast<int32_t>(corrected_predicted_wall % 1000000LL), __ATOMIC_RELAXED);
 

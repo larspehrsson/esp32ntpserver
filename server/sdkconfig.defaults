@@ -23,3 +23,7 @@ CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
 CONFIG_ETH_DMA_RX_BUFFER_NUM=30
 CONFIG_ETH_DMA_TX_BUFFER_NUM=30
 CONFIG_ETH_IRAM_OPTIMIZATION=y
+
+# Compile for speed (-O2) rather than debugging (-Og): faster request handling
+# and receive path under NTP load. Debugging a core dump is harder at -O2.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
