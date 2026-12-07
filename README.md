@@ -35,7 +35,7 @@ authentication, hardware timestamping, MQTT and its own frequency tracking. None
 ## Screenshots
 
 The public dashboard ([`dashboard/`](dashboard/)), which keeps long-term history and compares the server with
-public NTP servers:
+public NTP servers. Over 7 days, the oscillator's frequency correction follows the chip temperature:
 
 <img src="docs/dashboard.png" width="600" alt="Public dashboard: live UTC clock, lock status, PPS offset, frequency correction, accuracy and dropped-request statistics, a 30-day availability strip, and history charts">
 
