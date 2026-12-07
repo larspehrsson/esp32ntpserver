@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>ESP32 Time Server</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+        body { font-family: ui-monospace, Menlo, Consolas, monospace; background: #111; color: #ddd; margin: 0; padding: 16px; }
+        h1 { margin: 0 0 12px 0; font-size: 18px; }
+        h2 { margin: 0 0 8px 0; font-size: 14px; color: #9cf; }
+        .row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .card { background: #1c1c1c; padding: 12px; border-radius: 6px; flex: 1; min-width: 280px; }
+        .card.logs { flex: 2; min-width: 360px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        td { padding: 3px 6px; vertical-align: top; }
+        td.k { color: #888; width: 50%; }
+        td.v { color: #ddd; }
+        #logs { background: #000; padding: 8px; height: 520px; overflow-y: auto; white-space: pre-wrap; font-size: 12px; border-radius: 4px; }
+        .g { color: #6c6; }
+        .b { color: #e66; }
+        .m { color: #888; }
+        .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: #888; }
+        .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+        button { font: inherit; font-size: 12px; background: #2a1c1c; color: #f88; border: 1px solid #844; padding: 5px 10px; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #3a2424; }
+        button:disabled { opacity: 0.5; cursor: default; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>ESP32 Time Server</h1>
+        <button id="reset">Reboot</button>
+    </div>
+    <div class="row">
+        <div class="card">
+            <h2>Status</h2>
+            <table id="status"></table>
+        </div>
+        <div class="card logs">
+            <h2>Logs</h2>
+            <div class="bar">
+                <label><input type="checkbox" id="follow" checked> follow</label>
+                <label>level:
+                    <select id="loglevel">
+                        <option value="none">none</option>
+                        <option value="error">error</option>
+                        <option value="warn">warn</option>
+                        <option value="info">info</option>
+                        <option value="debug">debug</option>
+                    </select>
+                </label>
+                <span id="updated" class="m"></span>
+            </div>
+            <div id="logs">Loading...</div>
+        </div>
+    </div>
+    <script>
+        const F = [
+            ['time_local', 'Local time'],
+            ['time_utc', 'UTC'],
+            ['uptime', 'Uptime'],
+            ['ip', 'IP address'],
+            ['device_name', 'Hostname'],
+            ['gps_mode', 'GPS mode'],
+            ['gps_baud', 'GPS baud'],
+            ['pps_active', 'PPS discipline'],
+            ['time_set', 'Time has been set'],
+            ['time_setting_in_progress', 'Sync in progress'],
+            ['safeguard_tripped', 'Safeguard tripped'],
+            ['clock_offset_us', 'Clock offset (\u00b5s)'],
+            ['raw_offset_us', 'Raw crystal offset (\u00b5s)'],
+            ['freq_correction_ppb', 'Freq correction (ppb)'],
+            ['pps_latency_us', 'PPS latency (\u00b5s)'],
+            ['pps_corrections', 'PPS corrections applied'],
+            ['ntp_requests', 'NTP requests served'],
+            ['ntp_requests_per_minute', 'NTP requests/min'],
+            ['ota_state', 'OTA state'],
+            ['ota_progress', 'OTA progress']
+        ];
+
+        function fmt(v, k) {
+            if (typeof v === 'boolean') return '<span class="' + (v ? 'g' : 'm') + '">' + v + '</span>';
+            if (v === null || v === undefined) return '<span class="m">n/a</span>';
+            if (k === 'ota_progress' && v === -1) return '<span class="m">n/a</span>';
+            return String(v);
+        }
+
+        let levelDirty = false;
+        async function tick() {
+            try {
+                const [sr, lr] = await Promise.all([fetch('/api/status'), fetch('/api/logs')]);
+                const s = await sr.json();
+                document.getElementById('status').innerHTML = F.map(([k, l]) =>
+                    '<tr><td class="k">' + l + '</td><td class="v">' + fmt(s[k], k) + '</td></tr>').join('');
+                const lvl = document.getElementById('loglevel');
+                if (s.log_level && !levelDirty && lvl.value !== s.log_level) lvl.value = s.log_level;
+                const lb = document.getElementById('logs');
+                const follow = document.getElementById('follow').checked;
+                lb.textContent = await lr.text();
+                if (follow) lb.scrollTop = lb.scrollHeight;
+                document.getElementById('updated').textContent = 'updated ' + new Date().toLocaleTimeString([], { hour12: false });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+        tick();
+        setInterval(tick, 1000);
+
+        document.getElementById('loglevel').addEventListener('change', async (e) => {
+            const v = e.currentTarget.value;
+            levelDirty = true;
+            try {
+                await fetch('/api/loglevel', { method: 'POST', body: 'level=' + v });
+            } catch (err) { console.error(err); }
+            setTimeout(() => { levelDirty = false; }, 1500);
+        });
+
+        document.getElementById('reset').addEventListener('click', async (e) => {
+            if (!confirm('Reboot the ESP32 now? GPS fix should be preserved.')) return;
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = 'Rebooting...';
+            try {
+                await fetch('/api/reset', { method: 'POST' });
+            } catch (_) { /* expected: connection drops as the device reboots */ }
+            setTimeout(() => { window.location.reload(); }, 8000);
+        });
+    </script>
+</body>
+</html>

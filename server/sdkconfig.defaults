@@ -1,0 +1,18 @@
+CONFIG_FREERTOS_HZ=1000
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+# Disable ESP-Hosted Wi-Fi co-processor: not needed (Ethernet only) and its
+# SDIO bus would otherwise hard-claim GPIO 14-19, which we use for GPS UART/PPS.
+CONFIG_ESP_HOSTED_ENABLED=n
+CONFIG_ESP_WIFI_REMOTE_ENABLED=n
+# Save panic backtraces to the dedicated coredump partition; recover via
+# `idf.py coredump-debug` after the next reboot.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+# Compile in ESP_LOGD calls so the web UI can toggle to DEBUG live.
+# Runtime default stays INFO (CONFIG_LOG_DEFAULT_LEVEL_INFO), so no spam at boot.
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y

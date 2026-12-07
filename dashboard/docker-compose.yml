@@ -1,0 +1,34 @@
+# Portainer: Stacks -> Add stack -> paste this file (or point it at this repo,
+# compose path "dashboard/docker-compose.yml"), then adjust the environment.
+services:
+  time-dashboard:
+    build: .
+    image: esp32-time-dashboard:latest
+    container_name: esp32-time-dashboard
+    restart: unless-stopped
+    ports:
+      - "8123:8080"        # host port 8123 -> container port 8080
+    environment:
+      # LAN address of the ESP32 (its built-in web server). Never exposed publicly.
+      ESP32_URL: "http://10.0.0.5"
+      # Host to NTP-probe for the ESP32 (defaults to the host in ESP32_URL).
+      # ESP32_NTP_HOST: "10.0.0.5"
+      # Public NTP servers to compare against (comma separated).
+      NTP_COMPARE: "time.cloudflare.com,time.google.com,time.nist.gov"
+      DASH_TITLE: "time.pehrsson.au"
+      DASH_SUBTITLE: "Stratum 1 NTP server, disciplined by GPS"
+      DASH_RETENTION: "90"   # days of history
+      TZ: "Australia/Sydney"
+    volumes:
+      - time-dashboard-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+
+volumes:
+  time-dashboard-data:

@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>__TITLE__</title>
+<meta name="description" content="__SUBTITLE__">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%2322a06b' stroke-width='2'/%3E%3Cpath d='M8 4v4l3 2' fill='none' stroke='%2322a06b' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #fbfbf9; --card: #ffffff; --ink: #1d1f24; --muted: #6b6f78; --line: #e4e4df; --grid: #eeeeea;
+  --accent: #22a06b; --ok: #1f9d55; --warn: #d9900f; --bad: #d13b3b; --none: #dcdcd6;
+  --c1: #2f6fdb; --c2: #e0662f; --c3: #1a9e78; --c4: #9a5cd6; --c5: #c9861a; --band: rgba(47, 111, 219, 0.16);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b; --card: #1d2026; --ink: #eceef2; --muted: #9aa0ab; --line: #2d3139; --grid: #262a31;
+    --accent: #3ccf8e; --ok: #3ccf8e; --none: #30343c;
+    --c1: #5b93f0; --c2: #f0844f; --c3: #36c493; --c4: #b48af0; --c5: #e3a63c; --band: rgba(91, 147, 240, 0.20);
+  }
+}
+* { box-sizing: border-box; }
+html { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); }
+body { margin: 0; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 8px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+h1 { font-size: 2rem; line-height: 1.1; margin: 0; letter-spacing: -0.02em; }
+.sub { color: var(--muted); margin: 4px 0 0; }
+h2 { font-size: 1.15rem; margin: 32px 0 10px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; font-weight: 600;
+  background: var(--card); border: 1px solid var(--line); white-space: nowrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--none); flex: none; }
+.ok .dot, .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.warn .dot, .dot.warn { background: var(--warn); }
+.bad .dot, .dot.bad { background: var(--bad); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.clock { font: 600 clamp(2.4rem, 9vw, 4rem)/1 var(--mono); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.clock small { font-size: 0.35em; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
+.hero p { margin: 4px 0 0; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.tile .k { color: var(--muted); font-size: 0.8rem; }
+.tile .v { font: 600 1.45rem/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .n { color: var(--muted); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+tr:last-child td { border-bottom: 0; }
+td { font-family: var(--mono); font-size: 0.9rem; }
+.scroll { overflow-x: auto; }
+.days { display: grid; grid-template-columns: repeat(30, 1fr); gap: 3px; height: 34px; margin-top: 4px; }
+.days span { border-radius: 3px; background: var(--none); }
+.days .ok { background: var(--ok); } .days .warn { background: var(--warn); } .days .bad { background: var(--bad); }
+.dayaxis { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tabs button { font: inherit; font-size: 0.85rem; padding: 4px 12px; border: 0; background: var(--card); color: var(--ink); cursor: pointer; }
+.tabs button + button { border-left: 1px solid var(--line); }
+.tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.charthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 32px 0 10px; }
+.charthead h2 { margin: 0; }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.charts .wide { grid-column: 1 / -1; }
+.chart h3 { font-size: 0.95rem; margin: 0; }
+.chart .cap { color: var(--muted); font-size: 0.8rem; margin: 2px 0 6px; min-height: 1.2em; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.chart text { font: 11px var(--mono); fill: var(--muted); }
+.chart .grid { stroke: var(--grid); }
+.chart .zero { stroke: var(--muted); stroke-opacity: 0.5; }
+.chart .hover line { stroke: var(--muted); stroke-dasharray: 3 3; }
+.chart .empty { font: 13px system-ui, sans-serif; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.info { margin-top: 32px; }
+.note { color: var(--muted); font-size: 0.8rem; margin: 8px 0 0; }
+footer { max-width: 960px; margin: 24px auto 32px; padding: 16px; border-top: 1px solid var(--line); color: var(--muted);
+  font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
+footer .srcs { display: flex; gap: 14px; flex-wrap: wrap; }
+footer .srcs span { display: inline-flex; align-items: center; gap: 6px; }
+footer a { color: inherit; }
+@media (max-width: 720px) {
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .charts { grid-template-columns: 1fr; }
+  .days { gap: 2px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>__TITLE__</h1>
+      <p class="sub">__SUBTITLE__</p>
+    </div>
+    <div class="pill" id="status"><span class="dot"></span><span id="status-text">Loading…</span></div>
+  </header>
+
+  <section class="card hero">
+    <div>
+      <div class="clock" id="clock">--:--:--<small>UTC</small></div>
+      <p id="date">&nbsp;</p>
+    </div>
+    <p id="visitor">Measuring your clock…</p>
+  </section>
+
+  <section class="tiles" id="tiles"></section>
+
+  <h2>Accuracy</h2>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Window</th><th>Locked</th><th>Mean offset</th><th>Std dev</th><th>RMS</th><th>Max |offset|</th></tr></thead>
+      <tbody id="stats"></tbody>
+    </table>
+    <p class="note">Offset is the ESP32 clock's phase error at each GPS pulse-per-second edge, measured on the device before correction.</p>
+  </div>
+
+  <h2>Last 30 days</h2>
+  <div class="card">
+    <div class="days" id="days"></div>
+    <div class="dayaxis"><span>30 days ago</span><span id="locked-since"></span><span>today</span></div>
+  </div>
+
+  <div class="charthead">
+    <h2>History</h2>
+    <div class="tabs" id="ranges">
+      <button data-r="1h" aria-pressed="false">1h</button>
+      <button data-r="24h" aria-pressed="true">24h</button>
+      <button data-r="7d" aria-pressed="false">7d</button>
+      <button data-r="30d" aria-pressed="false">30d</button>
+    </div>
+  </div>
+  <div class="charts">
+    <div class="card chart wide" id="ch-offset"><h3>PPS phase error</h3><p class="cap">Mean, with min–max range per interval</p></div>
+    <div class="card chart" id="ch-freq"><h3>Oscillator frequency correction</h3><p class="cap">Crystal drift compensated, ppb</p></div>
+    <div class="card chart" id="ch-temp"><h3>Chip temperature</h3><p class="cap">ESP32 internal sensor, °C</p></div>
+    <div class="card chart" id="ch-req"><h3>NTP requests</h3><p class="cap">Per minute</p></div>
+    <div class="card chart" id="ch-sats"><h3>Satellites</h3><p class="cap">Used in the fix, and in view</p></div>
+    <div class="card chart wide" id="ch-cmp"><h3>Compared with other NTP servers</h3><p class="cap">Their offset from this server, as seen from the dashboard host. Includes network path asymmetry, so a few ms is normal.</p></div>
+  </div>
+
+  <h2>Other NTP servers right now</h2>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Server</th><th>Stratum</th><th>Offset vs this server</th><th>Round trip</th></tr></thead>
+      <tbody id="compare"></tbody>
+    </table>
+  </div>
+  __INFO__
+</main>
+<footer>
+  <div class="srcs" id="sources"></div>
+  <div><span id="updated"></span> · ESP32 GNSS time server · dashboard inspired by <a href="https://github.com/geerlingguy/time-pi">Jeff Geerling's time-pi</a></div>
+</footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+let range = "24h", offsetMs = null, bestRtt = Infinity, lastStatus = null, history = null;
+try { const r = localStorage.getItem("range"); if (["1h", "24h", "7d", "30d"].includes(r)) range = r; } catch (e) { /* storage blocked */ }
+
+function el(tag, attrs, text) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const isNum = (v) => typeof v === "number" && isFinite(v);
+
+// Microseconds with an adaptive unit.
+function us(v, signed) {
+  if (!isNum(v)) return "–";
+  const a = Math.abs(v);
+  if (a < 0.05) return "0.0 µs";
+  const s = signed && v > 0 ? "+" : "";
+  if (a >= 1e6) return s + (v / 1e6).toFixed(3) + " s";
+  if (a >= 1e3) return s + (v / 1e3).toFixed(a >= 1e4 ? 1 : 2) + " ms";
+  return s + (a >= 100 ? v.toFixed(0) : v.toFixed(1)) + " µs";
+}
+const secs = (v, signed) => isNum(v) ? us(v * 1e6, signed) : "–";
+function dur(s) {
+  if (!isNum(s) || s < 0) return "–";
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  if (d) return d + "d " + h + "h";
+  if (h) return h + "h " + m + "m";
+  return m + "m";
+}
+const pct = (v) => isNum(v) ? (v >= 0.99995 ? "100%" : (v * 100).toFixed(v >= 0.999 ? 3 : 2) + "%") : "–";
+const FIX = { 0: "No fix", 1: "Dead reckoning", 2: "2D fix", 3: "3D fix", 4: "GNSS + DR", 5: "Time only" };
+
+// ------------------------------------------------------------- status ----
+
+function tile(k, v, n) {
+  const t = el("div", { class: "tile" });
+  t.append(el("div", { class: "k" }, k), el("div", { class: "v" }, v), el("div", { class: "n" }, n || " "));
+  return t;
+}
+
+function renderStatus(s) {
+  const pill = $("status");
+  pill.className = "pill " + s.status;
+  $("status-text").textContent = s.status_text;
+  const d = s.device || {}, g = d.gnss || {}, st = s.stats || {}, day = st["24h"] || {};
+  const ppm = isNum(d.freq_ppb) ? (d.freq_ppb / 1000).toFixed(3) + " ppm" : "–";
+  const since = isNum(st.locked_since) ? s.now - st.locked_since : null;
+  $("tiles").replaceChildren(
+    tile("PPS offset now", us(d.phase_us, true), d.locked ? "locked" : (d.pps ? "not locked" : "no PPS")),
+    tile("RMS offset, 24h", us(day.rms), "std dev " + us(day.sd)),
+    tile("Frequency correction", isNum(d.freq_ppb) ? Math.round(d.freq_ppb) + " ppb" : "–", ppm),
+    tile("Satellites used", isNum(g.sats) ? String(g.sats) : "–",
+      d.gnss ? [isNum(g.view) ? "of " + g.view + " in view" : null, FIX[g.fix] || "fix " + g.fix].filter(Boolean).join(" · ") : "no receiver data"),
+    isNum(g.tacc_ns)
+      ? tile("GNSS time accuracy", g.tacc_ns < 1000 ? Math.round(g.tacc_ns) + " ns" : us(g.tacc_ns / 1000), "receiver estimate")
+      : tile("Horizontal DOP", isNum(g.hdop) ? g.hdop.toFixed(2) : "–",
+          [isNum(g.pdop) ? "PDOP " + g.pdop.toFixed(2) : null, d.gnss ? g.source + " receiver" : null].filter(Boolean).join(" · ") || "lower is better"),
+    tile("NTP requests", isNum(d.req_min) ? d.req_min + "/min" : "–",
+      isNum(d.requests) ? d.requests.toLocaleString() + " since boot" : ""),
+    tile("Chip temperature", isNum(d.temp) ? d.temp.toFixed(1) + " °C" : "–", "ESP32 internal"),
+    tile("Locked for", dur(since), isNum(s.ntp && s.ntp.delay) ? "LAN RTT " + secs(s.ntp.delay) : ""));
+
+  const rows = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"]];
+  $("stats").replaceChildren(...rows.map(([k, label]) => {
+    const w = st[k] || {};
+    const tr = el("tr");
+    tr.append(el("td", {}, label), el("td", {}, pct(w.avail)), el("td", {}, us(w.mean, true)),
+      el("td", {}, us(w.sd)), el("td", {}, us(w.rms)), el("td", {}, us(w.max)));
+    return tr;
+  }));
+
+  $("days").replaceChildren(...(st.days || []).map(([t, v]) => {
+    const cls = !isNum(v) ? "" : v >= 0.999 ? "ok" : v >= 0.95 ? "warn" : "bad";
+    const date = new Date(t * 1000).toISOString().slice(0, 10);
+    return el("span", { class: cls, title: date + ": " + (isNum(v) ? pct(v) + " locked" : "no data") });
+  }));
+  $("locked-since").textContent = isNum(st.locked_since) ? "locked since " + new Date(st.locked_since * 1000).toLocaleString() : "";
+
+  $("compare").replaceChildren(...(s.compare || []).map((c) => {
+    const tr = el("tr");
+    tr.append(el("td", {}, c.name), el("td", {}, c.ok ? String(c.stratum) : "–"),
+      el("td", {}, c.ok ? secs(c.rel, true) : "no reply"), el("td", {}, c.ok ? secs(c.delay) : "–"));
+    return tr;
+  }));
+  if (!(s.compare || []).length) $("compare").replaceChildren(el("tr", {}, ""));
+
+  $("sources").replaceChildren(...(s.sources || []).map((x) => {
+    const sp = el("span");
+    sp.append(el("i", { class: "dot " + (x.ok ? "ok" : "bad") }), document.createTextNode(x.name));
+    return sp;
+  }));
+  $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+}
+
+async function pollStatus() {
+  try {
+    const t0 = Date.now();
+    const r = await fetch("/api/status", { cache: "no-store" });
+    const t1 = Date.now();
+    const s = await r.json();
+    // Visitor clock vs the server, from the lowest-latency sample (NTP-style midpoint).
+    const rtt = t1 - t0;
+    if (isNum(s.now) && (rtt <= bestRtt * 1.5 || offsetMs === null)) {
+      if (rtt < bestRtt) bestRtt = rtt;
+      offsetMs = s.now * 1000 - (t0 + t1) / 2;
+      const a = Math.abs(offsetMs);
+      $("visitor").textContent = a < Math.max(rtt / 2, 1)
+        ? "Your clock is in sync with this server (±" + Math.ceil(rtt / 2) + " ms)."
+        : "Your clock is " + (a >= 1000 ? (a / 1000).toFixed(2) + " s" : Math.round(a) + " ms") + " "
+          + (offsetMs > 0 ? "behind" : "ahead of") + " this server (±" + Math.ceil(rtt / 2) + " ms).";
+    }
+    lastStatus = s;
+    renderStatus(s);
+  } catch (e) {
+    $("status").className = "pill bad";
+    $("status-text").textContent = "Dashboard unreachable";
+  }
+}
+
+function tickClock() {
+  const now = new Date(Date.now() + (offsetMs || 0));
+  const iso = now.toISOString();
+  $("clock").firstChild.textContent = iso.slice(11, 19);
+  $("date").textContent = now.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  setTimeout(tickClock, 1000 - (now.getTime() % 1000) + 5);
+}
+
+// ------------------------------------------------------------- charts ----
+
+function niceTicks(lo, hi, n, minStep) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.max(minStep || 0, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw));
+  const out = [];
+  for (let v = Math.floor(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toPrecision(12));
+  if (out[0] > lo) out.unshift(out[0] - step);
+  if (out[out.length - 1] < hi) out.push(out[out.length - 1] + step);
+  return out;
+}
+
+function timeTicks(a, b, width) {
+  const span = b - a, maxTicks = Math.max(3, Math.floor(width / 110));
+  const step = [300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 432000, 604800]
+    .find((s) => span / s <= maxTicks) || 604800;
+  const off = new Date().getTimezoneOffset() * 60;  // align ticks to local midnight/hours
+  const out = [];
+  for (let t = Math.ceil((a - off) / step) * step + off; t <= b; t += step) out.push(t);
+  return out;
+}
+
+function timeLabel(t, span) {
+  const d = new Date(t * 1000);
+  if (span > 2 * 86400) return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/* series: [{name, color, pts: [[t, v]], band: [[t, lo, hi]]}] */
+function drawChart(id, series, opts) {
+  const box = $(id);
+  box.querySelectorAll("svg, .legend").forEach((n) => n.remove());
+  // Draw at the real pixel width so text stays 11px on every screen size.
+  const W = Math.max(280, Math.round(box.clientWidth - 32)), H = opts.wide ? 220 : 170, L = 64, R = 10, T = 8, B = 22;
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": box.querySelector("h3").textContent });
+  box.append(s);
+  const h = history;
+  let ys = [];
+  for (const se of series) {
+    for (const p of se.pts) ys.push(p[1]);
+    for (const p of se.band || []) ys.push(p[1], p[2]);
+  }
+  ys = ys.filter(isNum);
+  if (!ys.length) {
+    s.append(svg("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "empty" }, "No data yet"));
+    return;
+  }
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (opts.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  const ticks = niceTicks(lo, hi, 4, opts.minStep);
+  lo = ticks[0]; hi = ticks[ticks.length - 1];
+  const x = (t) => L + (t - h.since) / (h.now - h.since) * (W - L - R);
+  const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  for (const v of ticks) {
+    s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 && opts.zero ? "zero" : "grid" }));
+    s.append(svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, opts.fmt(v)));
+  }
+  for (const t of timeTicks(h.since, h.now, W - L - R)) {
+    s.append(svg("text", { x: x(t), y: H - 4, "text-anchor": "middle" }, timeLabel(t, h.now - h.since)));
+  }
+  const gap = h.step * 2.5;
+  const segments = (pts) => {
+    const out = [];
+    let cur = [];
+    for (const p of pts) {
+      if (cur.length && p[0] - cur[cur.length - 1][0] > gap) { out.push(cur); cur = []; }
+      cur.push(p);
+    }
+    if (cur.length) out.push(cur);
+    return out;
+  };
+  for (const se of series) {
+    for (const seg of segments(se.band || [])) {
+      const top = seg.map((p) => `${x(p[0]).toFixed(1)},${y(p[2]).toFixed(1)}`);
+      const bot = seg.slice().reverse().map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`);
+      if (seg.length === 1) {
+        s.append(svg("line", { x1: x(seg[0][0]), x2: x(seg[0][0]), y1: y(seg[0][1]), y2: y(seg[0][2]), stroke: "var(--band)", "stroke-width": 3 }));
+      } else {
+        s.append(svg("polygon", { points: top.concat(bot).join(" "), fill: "var(--band)" }));
+      }
+    }
+    for (const seg of segments(se.pts)) {
+      if (seg.length === 1) {
+        s.append(svg("circle", { cx: x(seg[0][0]), cy: y(seg[0][1]), r: 2, fill: se.color }));
+        continue;
+      }
+      s.append(svg("polyline", {
+        points: seg.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" "),
+        fill: "none", stroke: se.color, "stroke-width": 1.6, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke"
+      }));
+    }
+  }
+  if (series.length > 1) {
+    const lg = el("div", { class: "legend" });
+    for (const se of series) {
+      const sp = el("span");
+      const i = el("i");
+      i.style.background = se.color;
+      sp.append(i, document.createTextNode(se.name));
+      lg.append(sp);
+    }
+    box.append(lg);
+  }
+  // Hover readout.
+  const hover = svg("g", { class: "hover", visibility: "hidden" });
+  const vl = svg("line", { y1: T, y2: H - B });
+  const label = svg("text", { y: T + 12 });
+  hover.append(vl, label);
+  s.append(hover);
+  const cap = box.querySelector(".cap"), capText = cap.textContent;
+  s.addEventListener("pointermove", (ev) => {
+    const r = s.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * W;
+    const t = h.since + (px - L) / (W - L - R) * (h.now - h.since);
+    const parts = [];
+    let tx = null;
+    for (const se of series) {
+      let best = null;
+      for (const p of se.pts) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+      if (best && Math.abs(best[0] - t) <= gap) {
+        tx = tx === null ? best[0] : tx;
+        parts.push((series.length > 1 ? se.name + " " : "") + opts.fmt(best[1]));
+      }
+    }
+    if (tx === null) { hover.setAttribute("visibility", "hidden"); cap.textContent = capText; return; }
+    vl.setAttribute("x1", x(tx)); vl.setAttribute("x2", x(tx));
+    hover.setAttribute("visibility", "visible");
+    label.textContent = "";
+    cap.textContent = new Date(tx * 1000).toLocaleString() + " — " + parts.join(" · ");
+  });
+  s.addEventListener("pointerleave", () => { hover.setAttribute("visibility", "hidden"); cap.textContent = capText; });
+}
+
+function renderHistory() {
+  const h = history;
+  if (!h) return;
+  const css = getComputedStyle(document.documentElement);
+  const c = (n) => css.getPropertyValue("--c" + n).trim();
+  drawChart("ch-offset", [{ name: "offset", color: c(1), pts: h.offset.map((p) => [p[0], p[1]]),
+    band: h.offset.map((p) => [p[0], p[2], p[3]]) }], { fmt: (v) => us(v, true), zero: true, wide: true });
+  drawChart("ch-freq", [{ name: "ppb", color: c(2), pts: h.freq }], { fmt: (v) => Math.round(v) + "" });
+  drawChart("ch-temp", [{ name: "°C", color: c(5), pts: h.temp }], { fmt: (v) => v.toFixed(1) });
+  drawChart("ch-req", [{ name: "req/min", color: c(3), pts: h.requests }], { fmt: (v) => v >= 100 ? Math.round(v) + "" : v.toFixed(1) });
+  drawChart("ch-sats", [{ name: "used", color: c(4), pts: h.sats }, { name: "in view", color: c(1), pts: h.sats_view || [] }],
+    { fmt: (v) => v.toFixed(0), minStep: 1 });
+  const names = Object.keys(h.compare).sort();
+  drawChart("ch-cmp", names.map((n, i) => ({ name: n, color: c((i % 5) + 1), pts: h.compare[n].map((p) => [p[0], p[1] * 1e6]) })),
+    { fmt: (v) => us(v, true), zero: true, wide: true });
+}
+
+async function pollHistory() {
+  try {
+    const r = await fetch("/api/history?range=" + range);
+    history = await r.json();
+    renderHistory();
+  } catch (e) { /* keep the previous charts */ }
+}
+
+$("ranges").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  range = b.dataset.r;
+  try { localStorage.setItem("range", range); } catch (e) { /* storage blocked */ }
+  for (const x of $("ranges").children) x.setAttribute("aria-pressed", String(x === b));
+  pollHistory();
+});
+for (const x of $("ranges").children) x.setAttribute("aria-pressed", String(x.dataset.r === range));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderHistory);
+let resizeTimer = null, lastWidth = innerWidth;
+addEventListener("resize", () => {
+  if (innerWidth === lastWidth) return;
+  lastWidth = innerWidth;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(renderHistory, 150);
+});
+
+pollStatus();
+pollHistory();
+tickClock();
+setInterval(pollStatus, 5000);
+setInterval(pollHistory, 60000);
+</script>
+</body>
+</html>

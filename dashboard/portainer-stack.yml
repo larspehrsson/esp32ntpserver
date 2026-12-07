@@ -1,0 +1,36 @@
+# Portainer stack for the ESP32 time server dashboard.
+#
+# 1. Portainer -> Images -> Build a new image
+#      Image name: esp32-time-dashboard:latest
+#      Build method: Upload -> select dist/esp32-time-dashboard-build.tar
+#      (create it from the dashboard folder with:
+#       COPYFILE_DISABLE=1 tar --no-xattrs -cf dist/esp32-time-dashboard-build.tar Dockerfile time_dashboard.py index.html)
+# 2. Portainer -> Stacks -> Add stack -> Web editor -> paste this file -> Deploy.
+# 3. Browse to http://<docker-host>:8123/  (put a reverse proxy in front for public access).
+services:
+  time-dashboard:
+    image: esp32-time-dashboard:latest
+    container_name: esp32-time-dashboard
+    restart: unless-stopped
+    ports:
+      - "8123:8080"        # host port 8123 -> container port 8080
+    environment:
+      ESP32_URL: "http://10.0.0.5"          # ESP32 web server on the LAN (never exposed publicly)
+      NTP_COMPARE: "time.cloudflare.com,time.google.com,time.nist.gov"
+      DASH_TITLE: "time.pehrsson.au"
+      DASH_SUBTITLE: "Stratum 1 NTP server, disciplined by GPS"
+      DASH_RETENTION: "90"                  # days of history
+      TZ: "Australia/Sydney"                # only affects container log timestamps
+    volumes:
+      - time-dashboard-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+
+volumes:
+  time-dashboard-data:

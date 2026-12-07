@@ -1,0 +1,6 @@
+dependencies:
+  esp-idf-lib/hd44780: "^1.3.0"
+  esp-idf-lib/pcf8574: "^1.0.10"
+  espressif/arduino-esp32: "3.3.7"
+  espressif/esp_hosted: "~2.11.0"  # 2.12+ removed CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET used by arduino-esp32 3.3.x
+  espressif/esp_wifi_remote: ">=1.5.0,<2"  # 1.5+ lets sdkconfig.defaults disable Wi-Fi Remote (Ethernet-only board)
