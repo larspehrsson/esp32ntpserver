@@ -125,6 +125,10 @@ namespace WebServer
             return n;
         }
         size_t line_len = (n >= static_cast<int>(sizeof(s_log_line))) ? sizeof(s_log_line) - 1 : static_cast<size_t>(n);
+        // A cut-off line loses its line break; put one back so the next line
+        // doesn't run on.
+        if (n >= static_cast<int>(sizeof(s_log_line)))
+            s_log_line[line_len - 1] = '\n';
 
         const char *out = s_log_line;
         size_t out_len = line_len;

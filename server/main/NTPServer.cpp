@@ -200,31 +200,30 @@ static void note_answered(const uint8_t *packet, uint8_t reply_mode) {
         s_answered_v1++;
 }
 
-// Logs and resets the breakdown. Kept out of line so its buffer is only on the
+// Logs and resets the breakdown, one line per mode so no line is long enough
+// to be cut off in the web log. Kept out of line so its buffer is only on the
 // stack during the report.
 static void __attribute__((noinline)) log_ignored_breakdown() {
-    char buf[288];
-    size_t pos = 0;
-    buf[0] = '\0';
-    auto append = [&](int written) {
-        if (written > 0) pos += static_cast<size_t>(written);
-        if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
-    };
+    char buf[200];
     for (int m = 0; m < 8; ++m) {
         uint32_t total = s_ignored_short_by_mode[m];
         for (int v = 0; v < 8; ++v) total += s_ignored_by_mode_version[m][v];
         if (total == 0) continue;
-        append(snprintf(buf + pos, sizeof(buf) - pos, "%smode %d: %" PRIu32, pos ? "; " : "", m, total));
+        size_t pos = 0;
+        auto append = [&](int written) {
+            if (written > 0) pos += static_cast<size_t>(written);
+            if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
+        };
+        buf[0] = '\0';
         if (s_ignored_short_by_mode[m] != 0)
             append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " under 48 bytes", s_ignored_short_by_mode[m]));
         for (int v = 0; v < 8; ++v)
             if (s_ignored_by_mode_version[m][v] != 0)
                 append(snprintf(buf + pos, sizeof(buf) - pos, ", v%d: %" PRIu32, v, s_ignored_by_mode_version[m][v]));
+        ESP_LOGI(TAG, "NTP ignored mode %d: %" PRIu32 "%s", m, total, buf);
     }
     if (s_ignored_empty != 0)
-        append(snprintf(buf + pos, sizeof(buf) - pos, "%sempty: %" PRIu32, pos ? "; " : "", s_ignored_empty));
-    if (pos != 0)
-        ESP_LOGI(TAG, "NTP ignored packets: %s", buf);
+        ESP_LOGI(TAG, "NTP ignored empty packets: %" PRIu32, s_ignored_empty);
     if (s_answered_symmetric != 0 || s_answered_v1 != 0)
         ESP_LOGI(TAG, "NTP replies to symmetric active peers: %" PRIu32 ", to NTPv1 clients: %" PRIu32,
                  s_answered_symmetric, s_answered_v1);
@@ -264,6 +263,7 @@ void task(void *parameter) {
     int64_t next_stack_report_us = esp_timer_get_time() + 600LL * 1000000LL; // first report after 10 min
     TrafficTotals reported{};
     bool first_report = true;
+    unsigned logged_headroom = 0;
 
     for (;;) {
         if (isLoggingEnabled && esp_timer_get_time() >= next_stack_report_us) {
@@ -280,7 +280,12 @@ void task(void *parameter) {
             if (__atomic_load_n(&SystemState::ntp_arrived_count, __ATOMIC_RELAXED) == 0 &&
                 __atomic_load_n(&SystemState::ntp_read_count, __ATOMIC_RELAXED) > 0)
                 ESP_LOGW(TAG, "The lwIP input hook isn't counting NTP arrivals, so drops can't be counted");
-            ESP_LOGI(TAG, "NTP task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+            // The high-water mark only falls, so log it when it does.
+            unsigned headroom = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+            if (headroom != logged_headroom) {
+                ESP_LOGI(TAG, "NTP task stack headroom: %u bytes", headroom);
+                logged_headroom = headroom;
+            }
             next_stack_report_us += 3600LL * 1000000LL;
         }
         uint8_t request[NTP_PACKET_SIZE]; uint8_t reply[NTP_PACKET_SIZE];

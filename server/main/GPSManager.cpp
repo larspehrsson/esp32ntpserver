@@ -1001,15 +1001,24 @@ namespace GPSManager
                 Metrics::note_gps_sync();
                 if (isLoggingEnabled)
                 {
+                    // RMC: how long after the PPS edge the RMC sentence arrived.
+                    // Offset: the running clock's error at that edge.
                     if (rmc_delay_us >= 0 && have_delta)
-                        ESP_LOGI(TAG, "GNSS sync: epoch %lld, RMC %lld ms after the PPS edge, clock was off by %+lld us",
-                                 (long long)candidate_time, (long long)(rmc_delay_us / 1000), (long long)delta_us);
+                        ESP_LOGI(TAG, "GNSS sync: RMC %lld ms, offset %+lld us",
+                                 (long long)(rmc_delay_us / 1000), (long long)delta_us);
                     else if (rmc_delay_us >= 0)
-                        ESP_LOGI(TAG, "GNSS sync: epoch %lld, RMC %lld ms after the PPS edge (first sync)",
-                                 (long long)candidate_time, (long long)(rmc_delay_us / 1000));
+                        ESP_LOGI(TAG, "GNSS sync: RMC %lld ms, first sync, epoch %lld",
+                                 (long long)(rmc_delay_us / 1000), (long long)candidate_time);
                     else
-                        ESP_LOGI(TAG, "GNSS sync: epoch %lld", (long long)candidate_time);
-                    ESP_LOGI(TAG, "GPS task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+                        ESP_LOGI(TAG, "GNSS sync: no PPS, epoch %lld", (long long)candidate_time);
+                    // The high-water mark only falls, so log it when it does.
+                    static unsigned s_logged_headroom = 0;
+                    unsigned headroom = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+                    if (headroom != s_logged_headroom)
+                    {
+                        ESP_LOGI(TAG, "GPS task stack headroom: %u bytes", headroom);
+                        s_logged_headroom = headroom;
+                    }
                 }
                 // Wait until the next resync, refreshing the GNSS snapshot
                 // that /api/metrics publishes. The receiver is only ever

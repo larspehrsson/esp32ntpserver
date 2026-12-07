@@ -49,10 +49,16 @@ void pps_discipline_task(void *parameter) {
     int64_t last_pps_us = esp_timer_get_time();
     int64_t next_stack_report_us = last_pps_us + 600LL * 1000000LL; // first report after 10 min
     bool logged_active = false;
+    unsigned logged_headroom = 0;
 
     for (;;) {
         if (isLoggingEnabled && esp_timer_get_time() >= next_stack_report_us) {
-            ESP_LOGI(TAG, "PPS discipline task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+            // The high-water mark only falls, so log it when it does.
+            unsigned headroom = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+            if (headroom != logged_headroom) {
+                ESP_LOGI(TAG, "PPS discipline task stack headroom: %u bytes", headroom);
+                logged_headroom = headroom;
+            }
             next_stack_report_us += stackReportIntervalUs;
         }
         if (xSemaphoreTake(SystemState::pps_discipline_semaphore, pdMS_TO_TICKS(1000)) == pdTRUE) {
