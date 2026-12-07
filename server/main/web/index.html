@@ -74,12 +74,22 @@
             ['pps_corrections', 'PPS corrections applied'],
             ['ntp_requests', 'NTP requests served'],
             ['ntp_requests_per_minute', 'NTP requests/min'],
+            ['ntp_dropped', 'Dropped in network stack'],
+            ['eth_rx_missed', 'Ethernet frames missed'],
+            ['ntp_ignored', 'Packets ignored'],
+            ['ntp_send_failed', 'Reply send failures'],
             ['ota_state', 'OTA state'],
             ['ota_progress', 'OTA progress']
         ];
 
-        function fmt(v, k) {
+        // Losses as a share of everything that reached the server.
+        const LOSSES = ['ntp_dropped', 'eth_rx_missed'];
+        function fmt(v, k, s) {
             if (typeof v === 'boolean') return '<span class="' + (v ? 'g' : 'm') + '">' + v + '</span>';
+            if (LOSSES.includes(k) && typeof v === 'number' && v > 0) {
+                const total = s.ntp_requests + s.ntp_dropped + s.eth_rx_missed;
+                return v + ' <span class="m">(' + (100 * v / total).toPrecision(2) + '%)</span>';
+            }
             if (v === null || v === undefined) return '<span class="m">n/a</span>';
             if (k === 'ota_progress' && v === -1) return '<span class="m">n/a</span>';
             return String(v);
@@ -91,7 +101,7 @@
                 const [sr, lr] = await Promise.all([fetch('/api/status'), fetch('/api/logs')]);
                 const s = await sr.json();
                 document.getElementById('status').innerHTML = F.map(([k, l]) =>
-                    '<tr><td class="k">' + l + '</td><td class="v">' + fmt(s[k], k) + '</td></tr>').join('');
+                    '<tr><td class="k">' + l + '</td><td class="v">' + fmt(s[k], k, s) + '</td></tr>').join('');
                 const lvl = document.getElementById('loglevel');
                 if (s.log_level && !levelDirty && lvl.value !== s.log_level) lvl.value = s.log_level;
                 const lb = document.getElementById('logs');

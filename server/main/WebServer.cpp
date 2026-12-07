@@ -281,6 +281,10 @@ namespace WebServer
                          "\"pps_corrections\":%u,"
                          "\"ntp_requests\":%" PRIu64 ","
                          "\"ntp_requests_per_minute\":%u,"
+                         "\"ntp_dropped\":%" PRIu64 ","
+                         "\"eth_rx_missed\":%" PRIu64 ","
+                         "\"ntp_ignored\":%" PRIu64 ","
+                         "\"ntp_send_failed\":%" PRIu64 ","
                          "\"ota_state\":\"%s\","
                          "\"ota_progress\":%d,"
                          "\"log_level\":\"%s\""
@@ -291,6 +295,10 @@ namespace WebServer
                          SystemState::time_setting_in_progress ? "true" : "false", SystemState::safe_guard_tripped ? "true" : "false",
                          offset_field, static_cast<int>(raw_phase_err), static_cast<int>(freq_ppb), static_cast<int>(pps_latency),
                          static_cast<unsigned>(pps_corrections), ntp_requests, static_cast<unsigned>(ntp_requests_per_min),
+                         static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_dropped_count, __ATOMIC_RELAXED)),
+                         static_cast<uint64_t>(__atomic_load_n(&SystemState::eth_rx_missed_count, __ATOMIC_RELAXED)),
+                         static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_ignored_count, __ATOMIC_RELAXED)),
+                         static_cast<uint64_t>(__atomic_load_n(&SystemState::ntp_send_failed_count, __ATOMIC_RELAXED)),
                          web_ota_state_string(ota_in_progress, ota_success, ota_failed), ota_progress,
                          log_level_to_string(s_current_log_level));
         if (n < 0 || n >= static_cast<int>(sizeof(body)))
