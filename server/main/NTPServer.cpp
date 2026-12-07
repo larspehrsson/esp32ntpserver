@@ -142,7 +142,7 @@ static uint64_t unix_us_to_ntp64(int64_t unix_us) {
 
 // Everything except the receive/transmit timestamps, so the transmit
 // timestamp can be taken as late as possible (right before sendto).
-static void build_ntp_header(const uint8_t *request, uint8_t *reply, uint64_t receive_time) {
+static void build_ntp_header(const uint8_t *request, uint8_t *reply, uint8_t reply_mode, uint64_t receive_time) {
     const ServingState st = serving_state();
     // Echo the client's version (RFC 5905 section 9.2) and poll interval.
     uint8_t version = (request[0] >> 3) & 0x07;
@@ -152,7 +152,7 @@ static void build_ntp_header(const uint8_t *request, uint8_t *reply, uint64_t re
     if (poll > 17) poll = 17;
 
     memset(reply, 0, NTP_PACKET_SIZE);
-    reply[0] = static_cast<uint8_t>((st.leap << 6) | (version << 3) | 4); // mode 4: server
+    reply[0] = static_cast<uint8_t>((st.leap << 6) | (version << 3) | reply_mode); // 4 server, 2 symmetric passive
     reply[1] = st.stratum;
     reply[2] = static_cast<uint8_t>(poll);
     reply[3] = static_cast<uint8_t>(kPrecisionLog2);
@@ -171,34 +171,39 @@ static void build_ntp_header(const uint8_t *request, uint8_t *reply, uint64_t re
 }
 
 // What the ignored packets were, for the periodic report: by mode (the low 3
-// bits of the first byte), and how many of each were shorter than an NTP header.
-// Mode 3 packets are only ignored for a bad version or length. Only the NTP task
-// touches these.
-static uint32_t s_ignored_by_mode[8];
+// bits of the first byte), with how many were shorter than an NTP header and,
+// for full-length ones, their versions. Also how many replies went to symmetric
+// active peers and NTPv1 clients (see TimingRules::ntp_reply_mode). Only the NTP
+// task touches these.
 static uint32_t s_ignored_short_by_mode[8];
-static uint32_t s_ignored_mode3_v0;
-static uint32_t s_ignored_mode3_v5_7;
+static uint32_t s_ignored_by_mode_version[8][8];
 static uint32_t s_ignored_empty;
+static uint32_t s_answered_symmetric;
+static uint32_t s_answered_v1;
 
 static void note_ignored(const uint8_t *packet, int len) {
     if (len <= 0) {
         s_ignored_empty++;
         return;
     }
-    uint8_t mode = packet[0] & 0x07;
-    s_ignored_by_mode[mode]++;
+    const uint8_t mode = packet[0] & 0x07;
     if (len < static_cast<int>(NTP_PACKET_SIZE))
         s_ignored_short_by_mode[mode]++;
-    else if (mode == 3 && ((packet[0] >> 3) & 0x07) == 0)
-        s_ignored_mode3_v0++;
-    else if (mode == 3)
-        s_ignored_mode3_v5_7++;
+    else
+        s_ignored_by_mode_version[mode][(packet[0] >> 3) & 0x07]++;
+}
+
+static void note_answered(const uint8_t *packet, uint8_t reply_mode) {
+    if (reply_mode == 2)
+        s_answered_symmetric++;
+    else if ((packet[0] & 0x07) == 0)
+        s_answered_v1++;
 }
 
 // Logs and resets the breakdown. Kept out of line so its buffer is only on the
 // stack during the report.
 static void __attribute__((noinline)) log_ignored_breakdown() {
-    char buf[224];
+    char buf[288];
     size_t pos = 0;
     buf[0] = '\0';
     auto append = [&](int written) {
@@ -206,22 +211,26 @@ static void __attribute__((noinline)) log_ignored_breakdown() {
         if (pos >= sizeof(buf)) pos = sizeof(buf) - 1;
     };
     for (int m = 0; m < 8; ++m) {
-        if (s_ignored_by_mode[m] == 0) continue;
-        append(snprintf(buf + pos, sizeof(buf) - pos, "%smode %d: %" PRIu32, pos ? "; " : "", m, s_ignored_by_mode[m]));
+        uint32_t total = s_ignored_short_by_mode[m];
+        for (int v = 0; v < 8; ++v) total += s_ignored_by_mode_version[m][v];
+        if (total == 0) continue;
+        append(snprintf(buf + pos, sizeof(buf) - pos, "%smode %d: %" PRIu32, pos ? "; " : "", m, total));
         if (s_ignored_short_by_mode[m] != 0)
             append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " under 48 bytes", s_ignored_short_by_mode[m]));
-        if (m == 3 && s_ignored_mode3_v0 != 0)
-            append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " version 0", s_ignored_mode3_v0));
-        if (m == 3 && s_ignored_mode3_v5_7 != 0)
-            append(snprintf(buf + pos, sizeof(buf) - pos, ", %" PRIu32 " version 5-7", s_ignored_mode3_v5_7));
+        for (int v = 0; v < 8; ++v)
+            if (s_ignored_by_mode_version[m][v] != 0)
+                append(snprintf(buf + pos, sizeof(buf) - pos, ", v%d: %" PRIu32, v, s_ignored_by_mode_version[m][v]));
     }
     if (s_ignored_empty != 0)
         append(snprintf(buf + pos, sizeof(buf) - pos, "%sempty: %" PRIu32, pos ? "; " : "", s_ignored_empty));
     if (pos != 0)
         ESP_LOGI(TAG, "NTP ignored packets: %s", buf);
-    memset(s_ignored_by_mode, 0, sizeof(s_ignored_by_mode));
+    if (s_answered_symmetric != 0 || s_answered_v1 != 0)
+        ESP_LOGI(TAG, "NTP replies to symmetric active peers: %" PRIu32 ", to NTPv1 clients: %" PRIu32,
+                 s_answered_symmetric, s_answered_v1);
     memset(s_ignored_short_by_mode, 0, sizeof(s_ignored_short_by_mode));
-    s_ignored_mode3_v0 = s_ignored_mode3_v5_7 = s_ignored_empty = 0;
+    memset(s_ignored_by_mode_version, 0, sizeof(s_ignored_by_mode_version));
+    s_ignored_empty = s_answered_symmetric = s_answered_v1 = 0;
 }
 
 struct TrafficTotals {
@@ -286,12 +295,13 @@ void task(void *parameter) {
         __atomic_fetch_add(&SystemState::ntp_read_count, 1, __ATOMIC_RELEASE);
         // Longer requests (extension fields, MACs) arrive truncated to 48 bytes and
         // are answered with a plain reply, as before.
-        if (!TimingRules::is_ntp_client_request(request, static_cast<size_t>(len))) {
+        const uint8_t reply_mode = TimingRules::ntp_reply_mode(request, static_cast<size_t>(len));
+        if (reply_mode == 0) {
             __atomic_fetch_add(&SystemState::ntp_ignored_count, 1, __ATOMIC_RELAXED);
             note_ignored(request, len);
             continue;
         }
-        build_ntp_header(request, reply, receive_time);
+        build_ntp_header(request, reply, reply_mode, receive_time);
         bool reply_ready = false;
         if (xSemaphoreTake(SystemState::time_mutex, portMAX_DELAY) == pdTRUE) {
             uint64_t transmit_time = TimeManager::get_current_time_in_ntp64_format();
@@ -305,8 +315,11 @@ void task(void *parameter) {
             // second, a log line per failure would make things worse.
             if (sendto(sock, reply, sizeof(reply), 0, reinterpret_cast<struct sockaddr *>(&source_addr), source_addr_len) < 0)
                 __atomic_fetch_add(&SystemState::ntp_send_failed_count, 1, __ATOMIC_RELAXED);
-            else
+            else {
                 __atomic_fetch_add(&SystemState::ntp_request_count, 1, __ATOMIC_RELAXED);
+                if ((request[0] & 0x07) != 3) // symmetric active or NTPv1
+                    note_answered(request, reply_mode);
+            }
             // if (isLoggingEnabled) {
             //     char addr_str[16] = ""; char d_str[16] = ""; char t_str[24] = "";
             //     inet_ntoa_r(source_addr.sin_addr, addr_str, sizeof(addr_str));

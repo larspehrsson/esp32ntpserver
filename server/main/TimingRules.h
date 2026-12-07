@@ -10,14 +10,25 @@ namespace TimingRules {
 
 // ---- NTP requests -----------------------------------------------------------
 
-// True for an NTP client request (mode 3, version 1-4) of at least 48 bytes.
-// Anything else (server replies, broadcasts, symmetric or control packets) gets
-// no reply, which also keeps the server out of reply loops with other servers.
-inline bool is_ntp_client_request(const uint8_t *packet, size_t len) {
-    if (packet == nullptr || len < 48) return false;
+// The mode to answer an NTP packet of at least 48 bytes with, or 0 for no reply.
+// Like ntpd and chrony, the server answers statelessly:
+// - mode 3 (client), version 1-4: a mode 4 (server) reply.
+// - mode 1 (symmetric active), version 2-4: a mode 2 (symmetric passive) reply,
+//   without keeping any peer state. Windows w32time sends these when a server
+//   is configured without the 0x8 (client mode) flag.
+// - mode 0, version 1: an NTPv1 request. NTPv1 had no mode field (those bits
+//   were reserved), so it gets a mode 4 reply like a client.
+// Anything else (server replies, broadcasts, control and private packets, and
+// mode 2 replies) gets no reply. That also keeps the server out of reply loops
+// with other servers: none of the replies it sends is something it answers.
+inline uint8_t ntp_reply_mode(const uint8_t *packet, size_t len) {
+    if (packet == nullptr || len < 48) return 0;
     const uint8_t version = (packet[0] >> 3) & 0x07;
     const uint8_t mode = packet[0] & 0x07;
-    return mode == 3 && version >= 1 && version <= 4;
+    if (mode == 3 && version >= 1 && version <= 4) return 4;
+    if (mode == 1 && version >= 2 && version <= 4) return 2;
+    if (mode == 0 && version == 1) return 4;
+    return 0;
 }
 
 // ---- Serving state ----------------------------------------------------------
