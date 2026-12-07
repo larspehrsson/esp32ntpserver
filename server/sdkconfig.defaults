@@ -27,3 +27,9 @@ CONFIG_ETH_IRAM_OPTIMIZATION=y
 # Compile for speed (-O2) rather than debugging (-Og): faster request handling
 # and receive path under NTP load. Debugging a core dump is harder at -O2.
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# An OTA upload has the device open a TCP connection back to the uploading
+# host. With the default 10 sockets, the web server's browser connections,
+# NTP, MQTT and the OTA listener can leave none free for it, and the upload
+# fails with "No response from device" ("OTA error: Connect Failed").
+CONFIG_LWIP_MAX_SOCKETS=16
