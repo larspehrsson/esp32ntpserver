@@ -56,13 +56,24 @@ extern volatile int32_t last_pps_latency_us;
 extern volatile int32_t last_pps_raw_tvusec;
 
 // PPS & Drift
-extern volatile int64_t ref_mono_us;
-extern volatile int64_t ref_wall_us;
+// The time reference: UTC (wall_us) at a PPS edge (mono_us, esp_timer us), plus the
+// oscillator frequency correction. Always read and written as a whole through these
+// functions: two tasks write it and several read it, and a reader that saw a new
+// mono_us with an old wall_us would be a second off.
+struct TimeReference {
+    int64_t mono_us;
+    int64_t wall_us;
+    int32_t freq_ppb;
+};
+TimeReference load_time_reference();
+void store_time_reference(int64_t mono_us, int64_t wall_us);
 extern volatile bool ref_valid;
 extern volatile bool pps_discipline_active;
 // Last PPS edge that disciplined the clock (esp_timer us / UTC epoch us); 0 = none yet.
 extern volatile int64_t last_locked_edge_mono_us;
 extern volatile int64_t last_locked_edge_wall_us;
+// esp_timer us when the receiver last reported a valid fix; 0 = never.
+extern volatile int64_t last_gnss_fix_ok_mono_us;
 
 // GPS related
 extern uint32_t detected_gps_baud;

@@ -348,7 +348,7 @@ def api_status():
     elif dev["stratum"] == 16:
         status = ("bad", "Unsynchronised: clients told not to use it")
     elif dev["holdover_s"]:
-        status = ("warn", f"Holdover for {int(dev['holdover_s'] // 60)} min: no GPS pulse")
+        status = ("warn", f"Holdover for {int(dev['holdover_s'] // 60)} min: GPS lock lost")
     elif dev["locked"] and dev["gnss"] and dev["gnss"]["fix_ok"]:
         status = ("ok", "Locked to GPS")
     elif dev["locked"]:

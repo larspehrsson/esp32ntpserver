@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
+#include "freertos/task.h"
 #include <sys/time.h>
 #include <cmath>
 #include <algorithm>
@@ -44,10 +45,16 @@ void pps_discipline_task(void *parameter) {
     static constexpr int64_t ppsTimeoutUs = 3500000;
     static constexpr int64_t maxPhaseErrorUsToCorrect = 250000;
     static constexpr int64_t minCorrectionMagnitudeUs = 2;
+    static constexpr int64_t stackReportIntervalUs = 3600LL * 1000000LL;
     int64_t last_pps_us = esp_timer_get_time();
+    int64_t next_stack_report_us = last_pps_us + 600LL * 1000000LL; // first report after 10 min
     bool logged_active = false;
 
     for (;;) {
+        if (isLoggingEnabled && esp_timer_get_time() >= next_stack_report_us) {
+            ESP_LOGI(TAG, "PPS discipline task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+            next_stack_report_us += stackReportIntervalUs;
+        }
         if (xSemaphoreTake(SystemState::pps_discipline_semaphore, pdMS_TO_TICKS(1000)) == pdTRUE) {
             last_pps_us = esp_timer_get_time();
             SystemState::pps_discipline_active = true;
@@ -59,12 +66,11 @@ void pps_discipline_task(void *parameter) {
                 continue;
 
             int64_t edge_us = __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED);
-            int64_t ref_mono = __atomic_load_n(&SystemState::ref_mono_us, __ATOMIC_RELAXED);
-            int64_t ref_wall = __atomic_load_n(&SystemState::ref_wall_us, __ATOMIC_RELAXED);
-            int32_t current_freq_ppb = __atomic_load_n(&SystemState::freq_correction_ppb, __ATOMIC_RELAXED);
+            const SystemState::TimeReference ref = SystemState::load_time_reference();
+            int32_t current_freq_ppb = ref.freq_ppb;
 
-            int64_t elapsed_mono = edge_us - ref_mono;
-            int64_t raw_predicted_wall = ref_wall + elapsed_mono;
+            int64_t elapsed_mono = edge_us - ref.mono_us;
+            int64_t raw_predicted_wall = ref.wall_us + elapsed_mono;
             int64_t correction_us = (elapsed_mono * static_cast<int64_t>(current_freq_ppb)) / 1000000000LL;
             int64_t corrected_predicted_wall = raw_predicted_wall + correction_us;
 
@@ -159,8 +165,7 @@ void pps_discipline_task(void *parameter) {
             }
 
             if (std::abs(phase_error_us) <= maxPhaseErrorUsToCorrect) {
-                __atomic_store_n(&SystemState::ref_mono_us, edge_us, __ATOMIC_RELAXED);
-                __atomic_store_n(&SystemState::ref_wall_us, true_wall_at_edge, __ATOMIC_RELAXED);
+                SystemState::store_time_reference(edge_us, true_wall_at_edge);
                 __atomic_store_n(&SystemState::last_locked_edge_wall_us, true_wall_at_edge, __ATOMIC_RELAXED);
                 __atomic_store_n(&SystemState::last_locked_edge_mono_us, edge_us, __ATOMIC_RELAXED);
                 if (std::abs(phase_error_us) >= minCorrectionMagnitudeUs)
@@ -185,17 +190,18 @@ uint64_t get_current_time_in_ntp64_format() {
         uint64_t fraction = static_cast<uint64_t>(static_cast<double>(now.tv_usec) * 4294.967296);
         return (seconds << 32) | (fraction & 0xFFFFFFFFULL);
     }
-    int64_t ref_mono = __atomic_load_n(&SystemState::ref_mono_us, __ATOMIC_RELAXED);
-    int64_t ref_wall = __atomic_load_n(&SystemState::ref_wall_us, __ATOMIC_RELAXED);
-    int32_t freq_ppb = __atomic_load_n(&SystemState::freq_correction_ppb, __ATOMIC_RELAXED);
-    int64_t mono_now = esp_timer_get_time();
-    int64_t elapsed_mono = mono_now - ref_mono;
-    int64_t elapsed_wall = elapsed_mono + (elapsed_mono * static_cast<int64_t>(freq_ppb)) / 1000000000LL;
-    int64_t wall_now_us = ref_wall + elapsed_wall;
+    int64_t wall_now_us = wall_us_at(esp_timer_get_time());
     uint64_t seconds = NTP_EPOCH_OFFSET + static_cast<uint64_t>(wall_now_us / 1000000LL);
     uint64_t fraction_us = static_cast<uint64_t>(wall_now_us % 1000000LL);
     uint64_t fraction = static_cast<uint64_t>(static_cast<double>(fraction_us) * 4294.967296);
     return (seconds << 32) | (fraction & 0xFFFFFFFFULL);
+}
+
+int64_t wall_us_at(int64_t mono_us) {
+    const SystemState::TimeReference ref = SystemState::load_time_reference();
+    int64_t elapsed_mono = mono_us - ref.mono_us;
+    int64_t elapsed_wall = elapsed_mono + (elapsed_mono * static_cast<int64_t>(ref.freq_ppb)) / 1000000000LL;
+    return ref.wall_us + elapsed_wall;
 }
 
 static int64_t days_from_civil(int year, unsigned month, unsigned day) {

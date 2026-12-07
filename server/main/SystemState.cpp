@@ -46,12 +46,36 @@ volatile int64_t pps_edge_us = 0;
 volatile int32_t last_pps_latency_us = 0;
 volatile int32_t last_pps_raw_tvusec = 0;
 
-volatile int64_t ref_mono_us = 0;
-volatile int64_t ref_wall_us = 0;
+// The reference pair is private to this file: every access goes through
+// load_time_reference() / store_time_reference(), which hold s_ref_mux so a
+// reader never sees one half updated without the other.
+static portMUX_TYPE s_ref_mux = portMUX_INITIALIZER_UNLOCKED;
+static int64_t s_ref_mono_us = 0;
+static int64_t s_ref_wall_us = 0;
 volatile bool ref_valid = false;
 volatile bool pps_discipline_active = false;
 volatile int64_t last_locked_edge_mono_us = 0;
 volatile int64_t last_locked_edge_wall_us = 0;
+volatile int64_t last_gnss_fix_ok_mono_us = 0;
+
+TimeReference load_time_reference() {
+    TimeReference ref;
+    // Loads only: the critical section masks interrupts on this core (including
+    // the PPS edge capture), so keep it to a few instructions.
+    taskENTER_CRITICAL(&s_ref_mux);
+    ref.mono_us = s_ref_mono_us;
+    ref.wall_us = s_ref_wall_us;
+    ref.freq_ppb = freq_correction_ppb;
+    taskEXIT_CRITICAL(&s_ref_mux);
+    return ref;
+}
+
+void store_time_reference(int64_t mono_us, int64_t wall_us) {
+    taskENTER_CRITICAL(&s_ref_mux);
+    s_ref_mono_us = mono_us;
+    s_ref_wall_us = wall_us;
+    taskEXIT_CRITICAL(&s_ref_mux);
+}
 
 uint32_t detected_gps_baud = 0;
 bool use_nmea_fallback = false;

@@ -103,6 +103,9 @@ void set_gnss(const GnssSnapshot &snapshot) {
     taskENTER_CRITICAL(&s_mux);
     s_gnss = snapshot;
     taskEXIT_CRITICAL(&s_mux);
+    // The NTP server only advertises stratum 1 while a fix is current.
+    if (snapshot.valid && snapshot.fix_ok)
+        __atomic_store_n(&SystemState::last_gnss_fix_ok_mono_us, snapshot.updated_us, __ATOMIC_RELAXED);
 }
 
 GnssSnapshot get_gnss() {

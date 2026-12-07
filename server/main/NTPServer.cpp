@@ -3,6 +3,8 @@
 #include "TimeManager.h"
 #include "DisplayManager.h"
 #include "ESP32TimeServerSettings.h"
+#include "TimingRules.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "esp_log.h"
@@ -58,8 +60,12 @@ static void write_ntp_timestamp(uint8_t *reply, size_t offset, uint64_t timestam
     reply[offset + 7] = static_cast<uint8_t>(timestamp & 0xFF);
 }
 
-// Locked: a PPS edge disciplined the clock within this many seconds.
+// Locked: a PPS edge disciplined the clock within this many seconds, while the
+// receiver reported a valid fix.
 static constexpr int64_t kLockedWithinS = 5;
+// A reported fix counts as current for this long. The GPS task refreshes the
+// receiver status about every 11 s, and an accepted RMC also counts as a fix.
+static constexpr int64_t kGnssFixValidUs = 40LL * 1000000LL;
 // Holdover longer than this is advertised as unsynchronised (LI=3, stratum 16).
 static constexpr int64_t kHoldoverAlarmS = 3600;
 // Root dispersion while locked: 16/65536 s (~244 us), a conservative bound for
@@ -72,8 +78,12 @@ static constexpr int8_t kPrecisionLog2 = -20;
 
 ServingState serving_state() {
     ServingState st{0, 1, kLockedDispersion, 0};
-    int64_t last_locked = __atomic_load_n(&SystemState::last_locked_edge_mono_us, __ATOMIC_RELAXED);
-    int64_t age_s = last_locked > 0 ? (esp_timer_get_time() - last_locked) / 1000000LL : INT32_MAX;
+    // Holdover is counted from the last moment the clock was both PPS-locked and
+    // backed by a valid fix: PPS without a fix may be free-running.
+    int64_t qualified_until = TimingRules::qualified_until_us(
+        __atomic_load_n(&SystemState::last_locked_edge_mono_us, __ATOMIC_RELAXED),
+        __atomic_load_n(&SystemState::last_gnss_fix_ok_mono_us, __ATOMIC_RELAXED), kGnssFixValidUs);
+    int64_t age_s = qualified_until > 0 ? (esp_timer_get_time() - qualified_until) / 1000000LL : INT32_MAX;
     if (age_s > kLockedWithinS) {
         st.holdover_s = age_s;
         double disp = kLockedDispersion + kPhi * static_cast<double>(age_s) * 65536.0;
@@ -139,8 +149,13 @@ void task(void *parameter) {
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
     ntp_rate_start();
+    int64_t next_stack_report_us = esp_timer_get_time() + 600LL * 1000000LL; // first report after 10 min
 
     for (;;) {
+        if (isLoggingEnabled && esp_timer_get_time() >= next_stack_report_us) {
+            ESP_LOGI(TAG, "NTP task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+            next_stack_report_us += 3600LL * 1000000LL;
+        }
         uint8_t request[NTP_PACKET_SIZE]; uint8_t reply[NTP_PACKET_SIZE];
         struct sockaddr_in source_addr{}; socklen_t source_addr_len = sizeof(source_addr);
         int len = recvfrom(sock, request, sizeof(request), 0, reinterpret_cast<struct sockaddr *>(&source_addr), &source_addr_len);
@@ -150,7 +165,9 @@ void task(void *parameter) {
             continue;
         }
         uint64_t receive_time = TimeManager::get_current_time_in_ntp64_format();
-        if (len != static_cast<int>(NTP_PACKET_SIZE)) continue;
+        // Longer requests (extension fields, MACs) arrive truncated to 48 bytes and
+        // are answered with a plain reply, as before.
+        if (!TimingRules::is_ntp_client_request(request, static_cast<size_t>(len))) continue;
         build_ntp_header(request, reply, receive_time);
         bool reply_ready = false;
         if (xSemaphoreTake(SystemState::time_mutex, portMAX_DELAY) == pdTRUE) {

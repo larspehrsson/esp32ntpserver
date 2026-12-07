@@ -3,6 +3,7 @@
 #include "DisplayManager.h"
 #include "TimeManager.h"
 #include "Metrics.h"
+#include "TimingRules.h"
 #include "ESP32TimeServerSettings.h"
 #include "SparkFun_u-blox_GNSS_v3.h"
 #include "HardwareSerial.h"
@@ -301,6 +302,8 @@ namespace GPSManager
         return true;
     }
 
+    static bool nmea_checksum_ok(const char *s);
+
     static bool wait_for_nmea_rmc_time(nmea_rmc_time_t *time_data, uint32_t timeout_ms)
     {
         if (time_data == nullptr)
@@ -329,9 +332,10 @@ namespace GPSManager
                 if (ch == '\r' || ch == '\n')
                 {
                     sentence[index] = '\0';
+                    // DEBUG only: GGA/GLL/RMC sentences contain the receiver's position.
                     if (isLoggingEnabled)
-                        ESP_LOGI(TAG, "NMEA: %s", sentence);
-                    if (parse_nmea_rmc_sentence(sentence, time_data))
+                        ESP_LOGD(TAG, "NMEA: %s", sentence);
+                    if (nmea_checksum_ok(sentence) && parse_nmea_rmc_sentence(sentence, time_data))
                         return true;
                     collecting = false;
                     index = 0;
@@ -748,45 +752,113 @@ namespace GPSManager
         }
     }
 
+    // ---- GNSS time sync ---------------------------------------------------------
+
+    // The receiver sends RMC for UTC second N shortly after the PPS edge that
+    // marks N (about 150 ms later at 9600 baud). So the edge is caught first,
+    // and only an RMC that is read before the next edge labels it. A late RMC
+    // could belong to the next second and would put the clock a second out.
+    static constexpr int64_t kRmcWindowUs = 950000;
+    // Whole-second disagreements in a row before the sanity check fails anyway.
+    static constexpr int kMaxSecondMismatches = 10;
+
+    enum class Acquire
+    {
+        Ok,
+        NoPps,
+        NoTime,
+    };
+
+    static Acquire acquire_nmea_candidate(time_t *candidate, int64_t *edge_us_out, int64_t *rmc_delay_us)
+    {
+        TimeManager::clear_pps_events();
+        if (xSemaphoreTake(SystemState::pps_semaphore, pdMS_TO_TICKS(SystemState::PPS_WAIT_TIMEOUT_MS)) != pdTRUE)
+            return Acquire::NoPps;
+        const int64_t edge_us = __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED);
+        // Whatever is buffered predates this edge (the UART buffer is never
+        // flushed on its own), so only sentences sent after it are read.
+        discard_stale_gps_input();
+        const int64_t remaining_us = kRmcWindowUs - (esp_timer_get_time() - edge_us);
+        nmea_rmc_time_t t{};
+        if (remaining_us <= 0 || !wait_for_nmea_rmc_time(&t, static_cast<uint32_t>(remaining_us / 1000)))
+            return Acquire::NoTime;
+        const int64_t delay_us = esp_timer_get_time() - edge_us;
+        // A newer edge means this RMC may belong to it: the label would be ambiguous.
+        if (delay_us > kRmcWindowUs || __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED) != edge_us)
+            return Acquire::NoTime;
+        *candidate = TimeManager::epoch_from_utc(t.year, t.month, t.day, t.hour, t.minute, t.second);
+        *edge_us_out = edge_us;
+        *rmc_delay_us = delay_us;
+        return Acquire::Ok;
+    }
+
+    // Only when allowFallbackProcessingWithoutPPS is set: the RMC time as read,
+    // with no edge to align it to.
+    static bool acquire_nmea_without_pps(time_t *candidate)
+    {
+        nmea_rmc_time_t t{};
+        discard_stale_gps_input();
+        if (!wait_for_nmea_rmc_time(&t, 3000UL))
+            return false;
+        *candidate = TimeManager::epoch_from_utc(t.year, t.month, t.day, t.hour, t.minute, t.second);
+        return true;
+    }
+
+    static void handle_sanity_failure(const char *reason)
+    {
+        SystemState::safe_guard_tripped = true;
+        if (isLoggingEnabled)
+            ESP_LOGE(TAG, "GNSS time failed the sanity check (%s)%s", reason, rebootIfSanityCheckFails ? "; rebooting" : "");
+        if (rebootIfSanityCheckFails)
+        {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
     void time_sync_task(void *parameter)
     {
         bool first_sync = true;
+        bool have_previous = false;
+        TimingRules::Candidate previous{0, 0};
+        TimingRules::StepGuard guard(static_cast<int64_t>(safeguardThresholdInSeconds), kMaxSecondMismatches);
+        uint32_t rmc_misses = 0;
         for (;;)
         {
-            SystemState::time_setting_in_progress = true;
             time_t candidate_time = 0;
             bool use_pps_alignment = false;
-            int64_t pps_release_time_us = esp_timer_get_time();
+            int64_t edge_us = 0;
+            int64_t rmc_delay_us = -1;
             if (SystemState::use_nmea_fallback)
             {
-                nmea_rmc_time_t nmea_time{};
-                // Only a freshly received RMC may set the clock; a stale one
-                // from the UART buffer would be seconds old.
-                discard_stale_gps_input();
-                if (!wait_for_nmea_rmc_time(&nmea_time, 3000UL))
+                Acquire result = acquire_nmea_candidate(&candidate_time, &edge_us, &rmc_delay_us);
+                if (result == Acquire::NoPps)
                 {
-                    SystemState::time_setting_in_progress = false;
-                    vTaskDelay(pdMS_TO_TICKS(200));
+                    if (!allowFallbackProcessingWithoutPPS)
+                    {
+                        DisplayManager::display_line(2, "GPS PPS unavailable");
+                        if (isLoggingEnabled)
+                            ESP_LOGW(TAG, "PPS not received within %lu ms during NMEA resync; skipping cycle and retrying", (unsigned long)SystemState::PPS_WAIT_TIMEOUT_MS);
+                        vTaskDelay(pdMS_TO_TICKS(1000));
+                        continue;
+                    }
+                    if (!acquire_nmea_without_pps(&candidate_time))
+                    {
+                        vTaskDelay(pdMS_TO_TICKS(200));
+                        continue;
+                    }
+                }
+                else if (result == Acquire::NoTime)
+                {
+                    if (isLoggingEnabled && (rmc_misses++ % 30) == 0)
+                        ESP_LOGW(TAG, "No valid RMC within %lld ms of a PPS edge (%lu misses); retrying", (long long)(kRmcWindowUs / 1000), (unsigned long)rmc_misses);
                     continue;
                 }
-                candidate_time = TimeManager::epoch_from_utc(nmea_time.year, nmea_time.month, nmea_time.day, nmea_time.hour, nmea_time.minute, nmea_time.second);
-                if (esp_log_level_get(TAG) >= ESP_LOG_INFO)
-                    ESP_LOGI(TAG, "Parsed NMEA UTC %04d-%02d-%02d %02d:%02d:%02d -> epoch %lld", nmea_time.year, nmea_time.month, nmea_time.day, nmea_time.hour, nmea_time.minute, nmea_time.second, (long long)candidate_time);
-                TimeManager::clear_pps_events();
-                if (xSemaphoreTake(SystemState::pps_semaphore, pdMS_TO_TICKS(SystemState::PPS_WAIT_TIMEOUT_MS)) == pdTRUE)
+                else
                 {
                     use_pps_alignment = true;
-                    pps_release_time_us = __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED);
-                    candidate_time += 1;
-                }
-                else if (!allowFallbackProcessingWithoutPPS)
-                {
-                    DisplayManager::display_line(2, "GPS PPS unavailable");
-                    if (isLoggingEnabled)
-                        ESP_LOGW(TAG, "PPS not received within %lu ms during NMEA resync; skipping cycle and retrying", (unsigned long)SystemState::PPS_WAIT_TIMEOUT_MS);
-                    SystemState::time_setting_in_progress = false;
-                    vTaskDelay(pdMS_TO_TICKS(1000));
-                    continue;
+                    rmc_misses = 0;
                 }
             }
             else
@@ -799,25 +871,17 @@ namespace GPSManager
                         DisplayManager::display_line(2, "GPS PPS unavailable");
                         if (isLoggingEnabled)
                             ESP_LOGW(TAG, "PPS not received within %lu ms; skipping cycle and retrying", (unsigned long)SystemState::PPS_WAIT_TIMEOUT_MS);
-                        SystemState::time_setting_in_progress = false;
                         vTaskDelay(pdMS_TO_TICKS(1000));
                         continue;
                     }
                     SystemState::use_nmea_fallback = true;
-                    SystemState::time_setting_in_progress = false;
                     continue;
                 }
                 if (!s_gps.getPVT() || !s_gps.getDateValid() || !s_gps.getTimeValid())
-                {
-                    SystemState::time_setting_in_progress = false;
                     continue;
-                }
                 int y = s_gps.getYear(), m = s_gps.getMonth(), d = s_gps.getDay(), h = s_gps.getHour(), mi = s_gps.getMinute(), s = s_gps.getSecond();
                 if (y <= 2022 || m < 1 || m > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 60)
-                {
-                    SystemState::time_setting_in_progress = false;
                     continue;
-                }
                 candidate_time = TimeManager::epoch_from_utc(y, m, d, h, mi, s) + 1;
                 if (esp_log_level_get(TAG) >= ESP_LOG_INFO)
                     ESP_LOGI(TAG, "Parsed UBX UTC %04d-%02d-%02d %02d:%02d:%02d -> epoch %lld", y, m, d, h, mi, s, (long long)candidate_time);
@@ -826,56 +890,77 @@ namespace GPSManager
                 if (xSemaphoreTake(SystemState::pps_semaphore, pdMS_TO_TICKS(SystemState::PPS_WAIT_TIMEOUT_MS)) != pdTRUE)
                 {
                     SystemState::use_nmea_fallback = true;
-                    SystemState::time_setting_in_progress = false;
                     continue;
                 }
-                pps_release_time_us = __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED);
+                edge_us = __atomic_load_n(&SystemState::pps_edge_us, __ATOMIC_RELAXED);
                 use_pps_alignment = true;
             }
 
-            bool sanity_check_passed = first_sync;
-            if (!first_sync)
+            // Decide whether to trust the reading before touching the clock.
+            int64_t delta_us = 0;
+            bool have_delta = false;
+            if (use_pps_alignment && first_sync)
             {
-                time_t current_time = time(nullptr);
-                time_t delta = current_time - candidate_time;
-                sanity_check_passed = (delta >= -safeguardThresholdInSeconds) && (delta <= safeguardThresholdInSeconds);
+                // No clock to compare with yet: require two readings that agree.
+                const TimingRules::Candidate current{static_cast<int64_t>(candidate_time), edge_us};
+                const bool agree = have_previous && TimingRules::candidates_agree(previous, current);
+                previous = current;
+                have_previous = true;
+                if (!agree)
+                    continue;
             }
-            if (!sanity_check_passed)
+            else if (use_pps_alignment)
             {
-                SystemState::safe_guard_tripped = true;
-                SystemState::time_setting_in_progress = false;
-                if (rebootIfSanityCheckFails)
+                // Compare with the running clock at the same PPS edge, to the microsecond.
+                delta_us = static_cast<int64_t>(candidate_time) * 1000000LL - TimeManager::wall_us_at(edge_us);
+                have_delta = true;
+                const int64_t delta_s = TimingRules::nearest_second(delta_us);
+                const TimingRules::Verdict verdict = guard.evaluate(delta_us);
+                if (verdict == TimingRules::Verdict::Confirm)
                 {
-                    vTaskDelay(pdMS_TO_TICKS(200));
-                    esp_restart();
+                    if (isLoggingEnabled)
+                        ESP_LOGW(TAG, "GNSS time differs from the clock by %+lld s; waiting for the next reading to confirm", (long long)delta_s);
+                    continue;
                 }
-                else
+                if (verdict == TimingRules::Verdict::Fail)
                 {
-                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    handle_sanity_failure("confirmed whole-second difference beyond the threshold, or readings that keep disagreeing");
+                    continue;
+                }
+                if (verdict == TimingRules::Verdict::Step && isLoggingEnabled)
+                    ESP_LOGW(TAG, "Confirmed by two readings: stepping the clock by %+lld s", (long long)delta_s);
+            }
+            else if (!first_sync)
+            {
+                // No PPS alignment: whole-second comparison, as before.
+                time_t delta = time(nullptr) - candidate_time;
+                if (delta < -safeguardThresholdInSeconds || delta > safeguardThresholdInSeconds)
+                {
+                    handle_sanity_failure("no PPS; difference beyond the threshold");
                     continue;
                 }
             }
 
+            SystemState::time_setting_in_progress = true;
             if (xSemaphoreTake(SystemState::time_mutex, portMAX_DELAY) == pdTRUE)
             {
-                int64_t elapsed_us = use_pps_alignment ? (esp_timer_get_time() - pps_release_time_us) : 0;
+                int64_t elapsed_us = use_pps_alignment ? (esp_timer_get_time() - edge_us) : 0;
                 if (elapsed_us < 0)
                     elapsed_us = 0;
+                const int64_t candidate_us = static_cast<int64_t>(candidate_time) * 1000000LL;
                 struct timeval tv{};
                 tv.tv_sec = candidate_time + static_cast<time_t>(elapsed_us / 1000000LL);
                 tv.tv_usec = static_cast<suseconds_t>(elapsed_us % 1000000LL);
                 settimeofday(&tv, nullptr);
                 if (use_pps_alignment)
                 {
-                    __atomic_store_n(&SystemState::ref_mono_us, pps_release_time_us, __ATOMIC_RELAXED);
-                    __atomic_store_n(&SystemState::ref_wall_us, static_cast<int64_t>(candidate_time) * 1000000LL, __ATOMIC_RELAXED);
-                    __atomic_store_n(&SystemState::last_locked_edge_wall_us, static_cast<int64_t>(candidate_time) * 1000000LL, __ATOMIC_RELAXED);
-                    __atomic_store_n(&SystemState::last_locked_edge_mono_us, pps_release_time_us, __ATOMIC_RELAXED);
+                    SystemState::store_time_reference(edge_us, candidate_us);
+                    __atomic_store_n(&SystemState::last_locked_edge_wall_us, candidate_us, __ATOMIC_RELAXED);
+                    __atomic_store_n(&SystemState::last_locked_edge_mono_us, edge_us, __ATOMIC_RELAXED);
                 }
                 else
                 {
-                    __atomic_store_n(&SystemState::ref_mono_us, esp_timer_get_time() - elapsed_us, __ATOMIC_RELAXED);
-                    __atomic_store_n(&SystemState::ref_wall_us, static_cast<int64_t>(candidate_time) * 1000000LL, __ATOMIC_RELAXED);
+                    SystemState::store_time_reference(esp_timer_get_time(), candidate_us);
                 }
                 __atomic_store_n(&SystemState::ref_valid, true, __ATOMIC_RELAXED);
                 SystemState::ntp_reference_time_64 = TimeManager::get_current_time_in_ntp64_format();
@@ -885,6 +970,10 @@ namespace GPSManager
                 SystemState::time_setting_in_progress = false;
                 SystemState::time_has_been_set = true;
                 first_sync = false;
+                have_previous = false;
+                // An RMC is only accepted with status 'A' (valid fix).
+                if (SystemState::use_nmea_fallback)
+                    __atomic_store_n(&SystemState::last_gnss_fix_ok_mono_us, esp_timer_get_time(), __ATOMIC_RELAXED);
                 if (s_attempt_no_signal_recovery)
                 {
                     save_attempt_no_signal_recovery_setting(false);
@@ -892,7 +981,17 @@ namespace GPSManager
                 }
                 Metrics::note_gps_sync();
                 if (isLoggingEnabled)
+                {
+                    if (rmc_delay_us >= 0 && have_delta)
+                        ESP_LOGI(TAG, "GNSS sync: epoch %lld, RMC %lld ms after the PPS edge, clock was off by %+lld us",
+                                 (long long)candidate_time, (long long)(rmc_delay_us / 1000), (long long)delta_us);
+                    else if (rmc_delay_us >= 0)
+                        ESP_LOGI(TAG, "GNSS sync: epoch %lld, RMC %lld ms after the PPS edge (first sync)",
+                                 (long long)candidate_time, (long long)(rmc_delay_us / 1000));
+                    else
+                        ESP_LOGI(TAG, "GNSS sync: epoch %lld", (long long)candidate_time);
                     ESP_LOGI(TAG, "GPS task stack headroom: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+                }
                 // Wait until the next resync, refreshing the GNSS snapshot
                 // that /api/metrics publishes. The receiver is only ever
                 // accessed from this task.
@@ -906,6 +1005,10 @@ namespace GPSManager
                         break;
                     vTaskDelay(pdMS_TO_TICKS(remaining_ms < 10000 ? remaining_ms : 10000));
                 }
+            }
+            else
+            {
+                SystemState::time_setting_in_progress = false;
             }
         }
     }
@@ -983,11 +1086,11 @@ namespace GPSManager
         }
         DisplayManager::display_line(1, "Getting date & time");
         DisplayManager::display_line(2, "");
-        // 3.5 KB: the resync path plus the periodic NMEA status reader peak at ~2.2 KB.
-        xTaskCreatePinnedToCore(time_sync_task, "gps_time_sync", 3584, nullptr, 15, nullptr, tskNO_AFFINITY);
+        // 4 KB: the resync path plus the periodic NMEA status reader peaked at ~2.2 KB at -Og.
+        xTaskCreatePinnedToCore(time_sync_task, "gps_time_sync", 4096, nullptr, 15, nullptr, tskNO_AFFINITY);
         // Priority 21 keeps the PPS wake-up ahead of the NTP task (20) and
         // lwIP (18) under heavy request load, but below OTA/esp_timer (22).
-        xTaskCreatePinnedToCore(TimeManager::pps_discipline_task, "pps_discipline", 2385, nullptr, 21, nullptr, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(TimeManager::pps_discipline_task, "pps_discipline", 3072, nullptr, 21, nullptr, tskNO_AFFINITY);
         while (!SystemState::time_has_been_set)
             vTaskDelay(pdMS_TO_TICKS(100));
     }

@@ -16,3 +16,10 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 # Compile in ESP_LOGD calls so the web UI can toggle to DEBUG live.
 # Runtime default stays INFO (CONFIG_LOG_DEFAULT_LEVEL_INFO), so no spam at boot.
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
+# NTP load (~500 requests/s, in bursts): a deeper UDP receive queue (default 6)
+# and more Ethernet DMA buffers, so bursts aren't dropped before the NTP task
+# reads them; the Ethernet driver's hot path runs from IRAM.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
+CONFIG_ETH_DMA_RX_BUFFER_NUM=30
+CONFIG_ETH_DMA_TX_BUFFER_NUM=30
+CONFIG_ETH_IRAM_OPTIMIZATION=y

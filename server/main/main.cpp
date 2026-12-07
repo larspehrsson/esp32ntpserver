@@ -72,6 +72,6 @@ extern "C" void app_main() {
     GPSManager::setup();
 
     // 6. Background Services
-    xTaskCreatePinnedToCore(NTPServer::task, "ntp_server", 2515, nullptr, 20, nullptr, tskNO_AFFINITY);
-    xTaskCreatePinnedToCore(DisplayManager::update_task, "display_service", 2365, nullptr, 10, nullptr, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(NTPServer::task, "ntp_server", 3072, nullptr, 20, nullptr, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(DisplayManager::update_task, "display_service", 3072, nullptr, 10, nullptr, tskNO_AFFINITY);
 }
