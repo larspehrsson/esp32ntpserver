@@ -160,6 +160,7 @@ footer a { color: inherit; }
 const $ = (id) => document.getElementById(id);
 const SVGNS = "http://www.w3.org/2000/svg";
 let range = "24h", offsetMs = null, bestRtt = Infinity, lastStatus = null, history = null;
+const hovers = {};  // chart id -> function showing that chart's hover readout at a time
 try { const r = localStorage.getItem("range"); if (["1h", "24h", "7d", "30d"].includes(r)) range = r; } catch (e) { /* storage blocked */ }
 
 function el(tag, attrs, text) {
@@ -331,6 +332,12 @@ function timeLabel(t, span) {
 function drawChart(id, series, opts) {
   const box = $(id);
   box.querySelectorAll("svg, .legend").forEach((n) => n.remove());
+  delete hovers[id];
+  // Keep the caption aside, since the hover readout replaces it, and restore it in case a redraw
+  // happened during a hover.
+  const cap = box.querySelector(".cap");
+  if (!cap.dataset.text) cap.dataset.text = cap.textContent;
+  cap.textContent = cap.dataset.text;
   // Draw at the real pixel width so text stays 11px on every screen size.
   const W = Math.max(280, Math.round(box.clientWidth - 32)), H = opts.wide ? 220 : 170, L = 64, R = 10, T = 8, B = 22;
   const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": box.querySelector("h3").textContent });
@@ -403,20 +410,16 @@ function drawChart(id, series, opts) {
     }
     box.append(lg);
   }
-  // Hover readout.
+  // Hover readout. Pointing at one chart shows the same moment on all of them.
   const hover = svg("g", { class: "hover", visibility: "hidden" });
   const vl = svg("line", { y1: T, y2: H - B });
   const label = svg("text", { y: T + 12 });
   hover.append(vl, label);
   s.append(hover);
-  const cap = box.querySelector(".cap"), capText = cap.textContent;
-  s.addEventListener("pointermove", (ev) => {
-    const r = s.getBoundingClientRect();
-    const px = (ev.clientX - r.left) / r.width * W;
-    const t = h.since + (px - L) / (W - L - R) * (h.now - h.since);
+  hovers[id] = (t) => {  // t null hides the readout
     const parts = [];
     let tx = null;
-    for (const se of series) {
+    for (const se of t === null ? [] : series) {
       let best = null;
       for (const p of se.pts) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
       if (best && Math.abs(best[0] - t) <= gap) {
@@ -424,13 +427,19 @@ function drawChart(id, series, opts) {
         parts.push((series.length > 1 ? se.name + " " : "") + opts.fmt(best[1]));
       }
     }
-    if (tx === null) { hover.setAttribute("visibility", "hidden"); cap.textContent = capText; return; }
+    if (tx === null) { hover.setAttribute("visibility", "hidden"); cap.textContent = cap.dataset.text; return; }
     vl.setAttribute("x1", x(tx)); vl.setAttribute("x2", x(tx));
     hover.setAttribute("visibility", "visible");
     label.textContent = "";
     cap.textContent = new Date(tx * 1000).toLocaleString() + " — " + parts.join(" · ");
+  };
+  s.addEventListener("pointermove", (ev) => {
+    const r = s.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * W;
+    const t = h.since + (px - L) / (W - L - R) * (h.now - h.since);
+    for (const show of Object.values(hovers)) show(t);
   });
-  s.addEventListener("pointerleave", () => { hover.setAttribute("visibility", "hidden"); cap.textContent = capText; });
+  s.addEventListener("pointerleave", () => { for (const show of Object.values(hovers)) show(null); });
 }
 
 function renderHistory() {
