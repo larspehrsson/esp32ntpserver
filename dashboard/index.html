@@ -138,6 +138,7 @@ footer a { color: inherit; }
     <div class="card chart" id="ch-temp"><h3>Chip temperature</h3><p class="cap">ESP32 internal sensor, °C</p></div>
     <div class="card chart" id="ch-req"><h3>NTP requests</h3><p class="cap">Per minute</p></div>
     <div class="card chart" id="ch-sats"><h3>Satellites</h3><p class="cap">Used in the fix, and in view</p></div>
+    <div class="card chart wide" id="ch-drop"><h3>Dropped NTP requests</h3><p class="cap">Requests that got no reply because the network stack or Ethernet controller had no room: worst minute in each interval, and the interval's total</p></div>
     <div class="card chart wide" id="ch-cmp"><h3>Compared with other NTP servers</h3><p class="cap">Their offset from this server, as seen from the dashboard host. Includes network path asymmetry, so a few ms is normal.</p></div>
   </div>
 
@@ -347,6 +348,7 @@ function drawChart(id, series, opts) {
   }
   let lo = Math.min(...ys), hi = Math.max(...ys);
   if (opts.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (opts.count) { lo = 0; hi = Math.max(hi, 1); }  // counts: axis from 0, even when all are 0
   const ticks = niceTicks(lo, hi, 4, opts.minStep);
   lo = ticks[0]; hi = ticks[ticks.length - 1];
   const x = (t) => L + (t - h.since) / (h.now - h.since) * (W - L - R);
@@ -443,6 +445,12 @@ function renderHistory() {
   drawChart("ch-req", [{ name: "req/min", color: c(3), pts: h.requests }], { fmt: (v) => v >= 100 ? Math.round(v) + "" : v.toFixed(1) });
   drawChart("ch-sats", [{ name: "used", color: c(4), pts: h.sats }, { name: "in view", color: c(1), pts: h.sats_view || [] }],
     { fmt: (v) => v.toFixed(0), minStep: 1 });
+  const dr = h.dropped || [];  // absent from a dashboard older than this page
+  // The worst minute is drawn last, so it stays visible where the total equals it. With one-minute
+  // intervals the total is the same line, so it is left out.
+  const drop = [{ name: "worst minute", color: c(2), pts: dr.map((p) => [p[0], p[1]]) }];
+  if (h.step > 60) drop.unshift({ name: "interval total", color: c(4), pts: dr.map((p) => [p[0], p[2]]) });
+  drawChart("ch-drop", drop, { fmt: (v) => Math.round(v) + "", count: true, minStep: 1, wide: true });
   const names = Object.keys(h.compare).sort();
   drawChart("ch-cmp", names.map((n, i) => ({ name: n, color: c((i % 5) + 1), pts: h.compare[n].map((p) => [p[0], p[1] * 1e6]) })),
     { fmt: (v) => us(v, true), zero: true, wide: true });

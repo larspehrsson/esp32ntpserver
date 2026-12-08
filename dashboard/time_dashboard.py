@@ -397,6 +397,11 @@ def api_history(span):
     out["requests"] = [list(r) for r in db(
         "SELECT ts / ? * ? AS b, AVG(ntp) FROM minutes WHERE ts >= ? GROUP BY b ORDER BY b",
         (step, step, since))]
+    # Dropped requests, counted as in window_stats, from firmware that reports them: [bucket, worst
+    # minute, interval total]. When the two are close, the interval's drops came in one burst.
+    out["dropped"] = [list(r) for r in db(
+        "SELECT ts / ? * ? AS b, MAX(dropped + COALESCE(missed, 0)), SUM(dropped + COALESCE(missed, 0)) "
+        "FROM minutes WHERE ts >= ? AND dropped IS NOT NULL GROUP BY b ORDER BY b", (step, step, since))]
     env = db("SELECT ts / ? * ? AS b, AVG(temp), AVG(sats), AVG(view) FROM env WHERE ts >= ? GROUP BY b ORDER BY b",
              (step, step, since))
     out["temp"] = [[b, t] for b, t, _, _ in env if t is not None]

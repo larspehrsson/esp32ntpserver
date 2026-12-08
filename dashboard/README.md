@@ -10,7 +10,8 @@ It shows:
 - PPS phase error now, and mean / std dev / RMS / max for 1h, 24h, 7d and 30d
 - time locked per window, a 30-day availability strip, and "locked since"
 - history charts: PPS phase error (with min–max band), oscillator frequency correction, chip temperature,
-  NTP requests per minute, satellites used, and offsets of public NTP servers relative to the ESP32
+  NTP requests per minute, satellites used, dropped requests (worst minute and total per interval), and offsets
+  of public NTP servers relative to the ESP32
 - GNSS fix, satellites, PDOP, and the receiver's time-accuracy estimate
 
 <img src="../docs/dashboard.png" width="600" alt="The dashboard: live UTC clock, lock status, PPS offset, frequency correction, accuracy and dropped-request statistics, a 30-day availability strip, and history charts">

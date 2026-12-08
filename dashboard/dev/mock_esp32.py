@@ -23,7 +23,8 @@ def minute(ts):
     vals = [rnd.gauss(0, 3) for _ in range(60)]
     return [ts, 60, 60, round(sum(vals)), round(sum(v * v for v in vals)), round(min(vals)), round(max(vals)),
             24000 + round(800 * __import__("math").sin(ts / 7200)), rnd.randint(20, 90),
-            rnd.choice((0,) * 19 + (rnd.randint(1, 40),)), 0]
+            rnd.choice((0,) * 19 + (rnd.randint(1, 40),)),
+            rnd.choice((0,) * 29 + (rnd.randint(500, 3000),))]  # Ethernet frames missed, in bursts
 
 
 class H(BaseHTTPRequestHandler):
